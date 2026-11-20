@@ -15,6 +15,25 @@ enum ProjectKind {
     Flutter,
 }
 
+#[derive(Debug)]
+struct Project {
+    path: PathBuf,
+    kind: ProjectKind,
+}
+
+impl Project {
+    fn new(path: PathBuf, kind: ProjectKind) -> Self {
+        Self { path, kind }
+    }
+
+    fn name(&self) -> String {
+        match self.path.file_name() {
+            Some(name) => String::from(name.to_string_lossy().into_owned()),
+            None => String::from("?"),
+        }
+    }
+}
+
 fn main() {
     let mut found = Vec::new();
     let Some(argument) = env::args().nth(1) else {
@@ -32,14 +51,19 @@ fn main() {
     println!("Scanning took {:?}", start.elapsed());
 
     println!("Found {} projects: ", found.len());
-    for project in found {
-        println!("{}", project.display());
+    for project in &found {
+        println!(
+            "{:?} {} {}",
+            project.kind,
+            project.name(),
+            project.path.display()
+        );
     }
 }
 
-fn find_projects(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    if detect_kind(dir).is_some() {
-        found.push(dir.to_path_buf());
+fn find_projects(dir: &Path, found: &mut Vec<Project>) -> std::io::Result<()> {
+    if let Some(kind) = detect_kind(dir) {
+        found.push(Project::new(dir.to_path_buf(), kind));
         return Ok(());
     }
 
