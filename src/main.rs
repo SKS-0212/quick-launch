@@ -3,8 +3,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const MARKERS: &[&str] = &["Cargo.toml", "pubspec.yaml"];
+const MARKERS: &[(&str, ProjectKind)] = &[
+    ("Cargo.toml", ProjectKind::Rust),
+    ("pubspec.yaml", ProjectKind::Flutter),
+];
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
+
+#[derive(Debug, Clone, Copy)]
+enum ProjectKind {
+    Rust,
+    Flutter,
+}
 
 fn main() {
     let mut found = Vec::new();
@@ -29,6 +38,11 @@ fn main() {
 }
 
 fn find_projects(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if detect_kind(dir).is_some() {
+        found.push(dir.to_path_buf());
+        return Ok(());
+    }
+
     for entry in fs::read_dir(dir)? {
         let Ok(entry) = entry else {
             continue;
@@ -49,17 +63,19 @@ fn find_projects(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
             continue;
         }
 
-        if is_project(&path) {
-            found.push(path);
-        } else {
-            if let Err(e) = find_projects(&path, found) {
-                eprintln!("Warning: skipped {}: {e}", path.display());
-            }
+        if let Err(e) = find_projects(&path, found) {
+            eprintln!("Warning: skipped {}: {e}", path.display());
         }
     }
     Ok(())
 }
 
-fn is_project(dir: &Path) -> bool {
-    MARKERS.iter().any(|name| dir.join(name).exists())
+fn detect_kind(dir: &Path) -> Option<ProjectKind> {
+    for (file, kind) in MARKERS {
+        if dir.join(file).exists() {
+            return Some(*kind);
+        }
+    }
+
+    None
 }
