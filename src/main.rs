@@ -28,7 +28,7 @@ impl Project {
 
     fn name(&self) -> String {
         match self.path.file_name() {
-            Some(name) => String::from(name.to_string_lossy().into_owned()),
+            Some(name) => name.to_string_lossy().into_owned(),
             None => String::from("?"),
         }
     }
@@ -102,4 +102,83 @@ fn detect_kind(dir: &Path) -> Option<ProjectKind> {
     }
 
     None
+}
+
+fn matches(query: &str, text: &str) -> bool {
+    let query = query.to_lowercase();
+    let text = text.to_lowercase();
+    let mut query_chars = query.chars();
+    let mut wanted = query_chars.next();
+    for ch in text.chars(){
+        if wanted == Some(ch){
+            wanted = query_chars.next();
+        }
+    }
+    wanted.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_substring() {
+        assert!(matches("pon", "pong"));
+    }
+
+    #[test]
+    fn ignore_case_in_query() {
+        assert!(matches("PON", "pong"));
+    }
+
+    #[test]
+    fn ignore_case_in_text() {
+        assert!(matches("pon", "PONG"));
+    }
+
+    #[test]
+    fn matches_in_the_middle() {
+        assert!(matches("on", "pong"));
+    }
+
+    #[test]
+    fn rejects_non_matching_query() {
+        assert!(!matches("xyz", "pong"));
+    }
+
+    #[test]
+    fn reject_query_longer_than_text() {
+        assert!(!matches("pongs", "pong"));
+    }
+
+    #[test]
+    fn empty_query_matches_everything() {
+        assert!(matches("", "pong"));
+    }
+
+    #[test]
+    fn subsequence_matches_scattered_letters(){
+        assert!(matches("qlch","quick-launch"));
+    }
+
+    #[test]
+    fn subsequence_requires_order(){
+        assert!(!matches("hclq", "quick-launch"));
+    }
+
+    #[test]
+    fn subsequence_requires_every_letter(){
+        assert!(!matches("qlz", "quick-launch"));
+    }
+
+    #[test]
+    fn subsequence_ignores_case(){
+        assert!(matches("QL", "quick-launch"));
+    }
+
+    #[test]
+    fn each_text_letter_is_used_once(){
+        assert!(matches("aa","banana"));
+        assert!(!matches("aaaa","banana"));
+    }
 }
