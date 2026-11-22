@@ -69,15 +69,25 @@ fn main() {
             break;
         }
 
+        let mut results: Vec<(u32, &Project)> = Vec::new();
         for project in &found {
-            if matches(query, &project.name()) {
-                println!(
-                    "{:?} {} {}",
-                    project.kind,
-                    project.name(),
-                    project.path.display()
-                );
+            if let Some(points) = score(query, &project.name()) {
+                results.push((points, project));
             }
+        }
+
+        results.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.name().len().cmp(&b.1.name().len()))
+        });
+
+        for (points, project) in results.iter().take(10) {
+            println!(
+                "{points:>3} {:?} {} {}",
+                project.kind,
+                project.name(),
+                project.path.display()
+            );
         }
     }
 }
@@ -158,14 +168,12 @@ fn score(query: &str, text: &str) -> Option<u32> {
     if wanted.is_none() { Some(points) } else { None }
 }
 
-fn matches(query: &str, text: &str) -> bool {
-    score(query, text).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    fn matches(query: &str, text: &str) -> bool {
+        score(query, text).is_some()
+    }
     #[test]
     fn matches_substring() {
         assert!(matches("pon", "pong"));
