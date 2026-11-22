@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::io::stdin;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -8,6 +9,8 @@ const MARKERS: &[(&str, ProjectKind)] = &[
     ("pubspec.yaml", ProjectKind::Flutter),
 ];
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
+const CONSECUTIVE_BONUS: u32 = 5;
+const WORD_START_BONUS: u32 = 8;
 
 #[derive(Debug, Clone, Copy)]
 enum ProjectKind {
@@ -51,13 +54,31 @@ fn main() {
     println!("Scanning took {:?}", start.elapsed());
 
     println!("Found {} projects: ", found.len());
-    for project in &found {
-        println!(
-            "{:?} {} {}",
-            project.kind,
-            project.name(),
-            project.path.display()
-        );
+
+    loop {
+        println!("Search (:q to Quit)");
+        let mut query = String::new();
+        let bytes = stdin().read_line(&mut query).expect("failed to read input");
+
+        if bytes == 0 {
+            break;
+        }
+
+        let query = query.trim();
+        if query == ":q" {
+            break;
+        }
+
+        for project in &found {
+            if matches(query, &project.name()) {
+                println!(
+                    "{:?} {} {}",
+                    project.kind,
+                    project.name(),
+                    project.path.display()
+                );
+            }
+        }
     }
 }
 
@@ -104,17 +125,41 @@ fn detect_kind(dir: &Path) -> Option<ProjectKind> {
     None
 }
 
-fn matches(query: &str, text: &str) -> bool {
+fn score(query: &str, text: &str) -> Option<u32> {
     let query = query.to_lowercase();
     let text = text.to_lowercase();
     let mut query_chars = query.chars();
     let mut wanted = query_chars.next();
-    for ch in text.chars(){
-        if wanted == Some(ch){
+    let mut points = 0;
+    let mut previously_matched = false;
+    let mut previous_char: Option<char> = None;
+    for ch in text.chars() {
+        if wanted == Some(ch) {
             wanted = query_chars.next();
+            points += 1;
+            if previously_matched {
+                points += CONSECUTIVE_BONUS;
+            }
+            previously_matched = true;
+
+            let at_word_start = match previous_char {
+                None => true,
+                Some(p) => !p.is_alphanumeric(),
+            };
+
+            if at_word_start {
+                points += WORD_START_BONUS;
+            }
+        } else {
+            previously_matched = false;
         }
+        previous_char = Some(ch);
     }
-    wanted.is_none()
+    if wanted.is_none() { Some(points) } else { None }
+}
+
+fn matches(query: &str, text: &str) -> bool {
+    score(query, text).is_some()
 }
 
 #[cfg(test)]
@@ -157,28 +202,68 @@ mod tests {
     }
 
     #[test]
-    fn subsequence_matches_scattered_letters(){
-        assert!(matches("qlch","quick-launch"));
+    fn subsequence_matches_scattered_letters() {
+        assert!(matches("qlch", "quick-launch"));
     }
 
     #[test]
-    fn subsequence_requires_order(){
+    fn subsequence_requires_order() {
         assert!(!matches("hclq", "quick-launch"));
     }
 
     #[test]
-    fn subsequence_requires_every_letter(){
+    fn subsequence_requires_every_letter() {
         assert!(!matches("qlz", "quick-launch"));
     }
 
     #[test]
-    fn subsequence_ignores_case(){
+    fn subsequence_ignores_case() {
         assert!(matches("QL", "quick-launch"));
     }
 
     #[test]
-    fn each_text_letter_is_used_once(){
-        assert!(matches("aa","banana"));
-        assert!(!matches("aaaa","banana"));
+    fn each_text_letter_is_used_once() {
+        assert!(matches("aa", "banana"));
+        assert!(!matches("aaaa", "banana"));
+    }
+
+    #[test]
+    fn score_of_empty_query_is_zero() {
+        assert_eq!(score("", "pong"), Some(0));
+    }
+
+    #[test]
+    fn score_is_none_when_no_match() {
+        assert_eq!(score("xyz", "pong"), None);
+    }
+
+    #[test]
+    fn consecutive_letters_score_higher() {
+        assert!(score("ab", "ab") > score("ab", "axb"));
+    }
+
+    #[test]
+    fn consecutive_bonus_works_in_the_middle() {
+        assert!(score("on", "pong") > score("on", "pxoxn"));
+    }
+
+    #[test]
+    fn long_run_beats_shorter_run() {
+        assert!(score("abc", "abc") > score("abc", "abxc"));
+    }
+
+    #[test]
+    fn word_start_beats_middle_of_word() {
+        assert!(score("l", "launch") > score("l", "ball"));
+    }
+
+    #[test]
+    fn letter_after_dash_is_a_word_start() {
+        assert!(score("l", "quick-launch") > score("l", "quicklaunch"));
+    }
+
+    #[test]
+    fn acronym_match_ranks_higher() {
+        assert!(score("ql", "quick-launch") > score("ql", "quickly"));
     }
 }
