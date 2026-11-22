@@ -69,17 +69,7 @@ fn main() {
             break;
         }
 
-        let mut results: Vec<(u32, &Project)> = Vec::new();
-        for project in &found {
-            if let Some(points) = score(query, &project.name()) {
-                results.push((points, project));
-            }
-        }
-
-        results.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| a.1.name().len().cmp(&b.1.name().len()))
-        });
+        let results = search(&found, query);
 
         for (points, project) in results.iter().take(10) {
             println!(
@@ -168,11 +158,31 @@ fn score(query: &str, text: &str) -> Option<u32> {
     if wanted.is_none() { Some(points) } else { None }
 }
 
+fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
+    let mut results: Vec<(u32, &Project)> = Vec::new();
+    for project in projects {
+        if let Some(points) = score(query, &project.name()) {
+            results.push((points, project));
+        }
+    }
+
+    results.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.name().len().cmp(&b.1.name().len()))
+    });
+
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn matches(query: &str, text: &str) -> bool {
         score(query, text).is_some()
+    }
+
+    fn project(name: &str) -> Project {
+        Project::new(PathBuf::from("projects").join(name), ProjectKind::Rust)
     }
     #[test]
     fn matches_substring() {
@@ -273,5 +283,33 @@ mod tests {
     #[test]
     fn acronym_match_ranks_higher() {
         assert!(score("ql", "quick-launch") > score("ql", "quickly"));
+    }
+
+    #[test]
+    fn search_puts_best_match_first() {
+        let projects = vec![project("quickly"), project("quick-launch")];
+        let results = search(&projects, "ql");
+        assert_eq!(results[0].1.name(), "quick-launch");
+    }
+
+    #[test]
+    fn search_excludes_non_matches() {
+        let projects = vec![project("pong"), project("hello")];
+        let results = search(&projects, "pon");
+        assert_eq!(results.len(), 1);
+    }
+
+    #[test]
+    fn search_ties_prefer_shorter_name() {
+        let projects = vec![project("w1-guessing-game"), project("game-template")];
+        let results = search(&projects, "gm");
+        assert_eq!(results[0].1.name(), "game-template");
+    }
+
+    #[test]
+    fn search_empty_query_returns_everything() {
+        let projects = vec![project("w1-guessing-game"), project("game-template")];
+        let results = search(&projects, "");
+        assert_eq!(results.len(), 2);
     }
 }
