@@ -8,6 +8,7 @@ use std::time::Instant;
 const MARKERS: &[(&str, ProjectKind)] = &[
     ("Cargo.toml", ProjectKind::Rust),
     ("pubspec.yaml", ProjectKind::Flutter),
+    ("package.json", ProjectKind::Node),
 ];
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
 const CONSECUTIVE_BONUS: u32 = 5;
@@ -17,6 +18,17 @@ const WORD_START_BONUS: u32 = 8;
 enum ProjectKind {
     Rust,
     Flutter,
+    Node,
+}
+
+impl ProjectKind {
+    fn editor(self) -> &'static str {
+        match self {
+            ProjectKind::Rust => "code.cmd",
+            ProjectKind::Flutter => "code.exe",
+            ProjectKind::Node => "code.cmd",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -72,23 +84,37 @@ fn main() {
             break;
         }
 
-        if query == ":o" {
-            match last_results.first() {
+        if let Some(rest) = query.strip_prefix(":o") {
+            let rest = rest.trim();
+            let index = if rest.is_empty() {
+                0
+            } else {
+                match rest.parse::<usize>() {
+                    Ok(n) if n >= 1 => n - 1,
+                    _ => {
+                        println!("Usage: :o or :o <number>");
+                        continue;
+                    }
+                }
+            };
+
+            match last_results.get(index) {
                 Some((_, project)) => {
                     if let Err(e) = open(project) {
                         eprintln!("Could not open {}: {e}", project.path.display());
                     }
                 }
-                None => println!("Nothing to open. Search first."),
+                None => println!("No such result. Search first."),
             }
             continue;
         }
 
         last_results = search(&found, query);
 
-        for (points, project) in last_results.iter().take(10) {
+        for (i, (points, project)) in last_results.iter().take(10).enumerate() {
             println!(
-                "{points:>3} {:?} {} {}",
+                "{:>2}. {points:>3} {:?} {} {}",
+                i + 1,
                 project.kind,
                 project.name(),
                 project.path.display()
@@ -190,7 +216,9 @@ fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
 }
 
 fn open(project: &Project) -> std::io::Result<()> {
-    Command::new("code.cmd").arg(&project.path).spawn()?;
+    Command::new(project.kind.editor())
+        .arg(&project.path)
+        .spawn()?;
     Ok(())
 }
 
