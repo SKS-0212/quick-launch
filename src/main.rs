@@ -2,6 +2,7 @@ use std::env;
 use std::fs;
 use std::io::stdin;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Instant;
 
 const MARKERS: &[(&str, ProjectKind)] = &[
@@ -55,8 +56,10 @@ fn main() {
 
     println!("Found {} projects: ", found.len());
 
+    let mut last_results: Vec<(u32, &Project)> = Vec::new();
+
     loop {
-        println!("Search (:q to Quit)");
+        println!("Search (:o open top results, :q to Quit)");
         let mut query = String::new();
         let bytes = stdin().read_line(&mut query).expect("failed to read input");
 
@@ -69,9 +72,21 @@ fn main() {
             break;
         }
 
-        let results = search(&found, query);
+        if query == ":o" {
+            match last_results.first() {
+                Some((_, project)) => {
+                    if let Err(e) = open(project) {
+                        eprintln!("Could not open {}: {e}", project.path.display());
+                    }
+                }
+                None => println!("Nothing to open. Search first."),
+            }
+            continue;
+        }
 
-        for (points, project) in results.iter().take(10) {
+        last_results = search(&found, query);
+
+        for (points, project) in last_results.iter().take(10) {
             println!(
                 "{points:>3} {:?} {} {}",
                 project.kind,
@@ -172,6 +187,11 @@ fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
     });
 
     results
+}
+
+fn open(project: &Project) -> std::io::Result<()> {
+    Command::new("code.cmd").arg(&project.path).spawn()?;
+    Ok(())
 }
 
 #[cfg(test)]
