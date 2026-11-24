@@ -1,5 +1,7 @@
 mod matcher;
+mod project;
 
+use crate::project::{Project, detect_kind};
 use matcher::search;
 use std::env;
 use std::fs;
@@ -8,61 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-const MARKERS: &[(&str, ProjectKind)] = &[
-    ("Cargo.toml", ProjectKind::Rust),
-    ("pubspec.yaml", ProjectKind::Flutter),
-    ("package.json", ProjectKind::Node),
-];
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
-
-const VS_CODE: Editor = Editor {
-    name: "VS Code",
-    command: "code.cmd",
-};
-const RUSTROVER: Editor = Editor {
-    name: "RustRover",
-    command: "rustrover.exe",
-};
-const ANDROID_STUDIO: Editor = Editor {
-    name: "Android Studio",
-    command: r"C:\Program Files\Android\Android Studio\bin\studio64.exe",
-};
-
-#[derive(Debug, Clone, Copy)]
-enum ProjectKind {
-    Rust,
-    Flutter,
-    Node,
-}
-
-impl ProjectKind {
-    fn editors(self) -> &'static [Editor] {
-        match self {
-            ProjectKind::Rust => &[VS_CODE, RUSTROVER],
-            ProjectKind::Flutter => &[VS_CODE, ANDROID_STUDIO],
-            ProjectKind::Node => &[VS_CODE],
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Project {
-    path: PathBuf,
-    kind: ProjectKind,
-}
-
-impl Project {
-    fn new(path: PathBuf, kind: ProjectKind) -> Self {
-        Self { path, kind }
-    }
-
-    fn name(&self) -> String {
-        match self.path.file_name() {
-            Some(name) => name.to_string_lossy().into_owned(),
-            None => String::from("?"),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Editor {
@@ -179,15 +127,6 @@ fn find_projects(dir: &Path, found: &mut Vec<Project>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn detect_kind(dir: &Path) -> Option<ProjectKind> {
-    for (file, kind) in MARKERS {
-        if dir.join(file).exists() {
-            return Some(*kind);
-        }
-    }
-    None
-}
-
 fn open(project: &Project, editor: &Editor) -> std::io::Result<()> {
     Command::new(editor.command).arg(&project.path).spawn()?;
     Ok(())
@@ -229,6 +168,7 @@ fn choose_editor(project: &Project) -> Option<&'static Editor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::ProjectKind;
 
     #[test]
     fn every_kind_has_at_least_one_editor() {

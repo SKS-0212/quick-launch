@@ -1,4 +1,4 @@
-use crate::Project;
+use crate::project::Project;
 
 const CONSECUTIVE_BONUS: u32 = 5;
 const WORD_START_BONUS: u32 = 8;
@@ -54,7 +54,7 @@ pub fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProjectKind;
+    use crate::project::ProjectKind;
     use std::path::PathBuf;
     fn matches(query: &str, text: &str) -> bool {
         score(query, text).is_some()
