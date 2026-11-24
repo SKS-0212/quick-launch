@@ -1,4 +1,3 @@
-use crate::Editor;
 use std::path::{Path, PathBuf};
 
 const MARKERS: &[(&str, ProjectKind)] = &[
@@ -7,34 +6,11 @@ const MARKERS: &[(&str, ProjectKind)] = &[
     ("package.json", ProjectKind::Node),
 ];
 
-const VS_CODE: Editor = Editor {
-    name: "VS Code",
-    command: "code.cmd",
-};
-const RUSTROVER: Editor = Editor {
-    name: "RustRover",
-    command: "rustrover.exe",
-};
-const ANDROID_STUDIO: Editor = Editor {
-    name: "Android Studio",
-    command: r"C:\Program Files\Android\Android Studio\bin\studio64.exe",
-};
-
 #[derive(Debug, Clone, Copy)]
 pub enum ProjectKind {
     Rust,
     Flutter,
     Node,
-}
-
-impl ProjectKind {
-    pub fn editors(self) -> &'static [Editor] {
-        match self {
-            ProjectKind::Rust => &[VS_CODE, RUSTROVER],
-            ProjectKind::Flutter => &[VS_CODE, ANDROID_STUDIO],
-            ProjectKind::Node => &[VS_CODE],
-        }
-    }
 }
 
 #[derive(Debug)]

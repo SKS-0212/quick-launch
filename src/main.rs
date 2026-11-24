@@ -1,22 +1,18 @@
+mod editor;
 mod matcher;
 mod project;
 
-use crate::project::{Project, detect_kind};
-use matcher::search;
 use std::env;
 use std::fs;
 use std::io::stdin;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Instant;
 
-const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
+use crate::editor::{Editor, editors_for, open};
+use crate::matcher::search;
+use crate::project::{Project, detect_kind};
 
-#[derive(Debug, Clone, Copy)]
-struct Editor {
-    name: &'static str,
-    command: &'static str,
-}
+const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
 
 fn main() {
     let mut found = Vec::new();
@@ -127,11 +123,6 @@ fn find_projects(dir: &Path, found: &mut Vec<Project>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn open(project: &Project, editor: &Editor) -> std::io::Result<()> {
-    Command::new(editor.command).arg(&project.path).spawn()?;
-    Ok(())
-}
-
 fn read_input(prompt: &str) -> Option<String> {
     println!("{prompt}");
     let mut line = String::new();
@@ -153,7 +144,7 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
 }
 
 fn choose_editor(project: &Project) -> Option<&'static Editor> {
-    let editors = project.kind.editors();
+    let editors = editors_for(project.kind);
 
     println!("Open {} with:", project.name());
     for (i, editor) in editors.iter().enumerate() {
@@ -168,26 +159,6 @@ fn choose_editor(project: &Project) -> Option<&'static Editor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::ProjectKind;
-
-    #[test]
-    fn every_kind_has_at_least_one_editor() {
-        let kinds = [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node];
-        for kind in kinds {
-            assert!(!kind.editors().is_empty());
-        }
-    }
-
-    #[test]
-    fn editor_commands_are_not_empty() {
-        for kind in [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node] {
-            for editor in kind.editors() {
-                assert!(!editor.command.is_empty());
-                assert!(!editor.name.is_empty());
-            }
-        }
-    }
-
     #[test]
     fn empty_answer_means_first() {
         assert_eq!(parse_choice("", 3), Some(0));
