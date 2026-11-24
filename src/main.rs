@@ -1,3 +1,6 @@
+mod matcher;
+
+use matcher::search;
 use std::env;
 use std::fs;
 use std::io::stdin;
@@ -11,8 +14,7 @@ const MARKERS: &[(&str, ProjectKind)] = &[
     ("package.json", ProjectKind::Node),
 ];
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
-const CONSECUTIVE_BONUS: u32 = 5;
-const WORD_START_BONUS: u32 = 8;
+
 const VS_CODE: Editor = Editor {
     name: "VS Code",
     command: "code.cmd",
@@ -88,11 +90,7 @@ fn main() {
 
     let mut last_results: Vec<(u32, &Project)> = Vec::new();
 
-    loop {
-        let Some(query) = read_input("Search (:o [n] open result n, :q quite)") else {
-            break;
-        };
-
+    while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
         if query == ":q" {
             break;
         }
@@ -126,6 +124,11 @@ fn main() {
                 },
                 None => println!("No such result. Search first."),
             }
+            continue;
+        }
+
+        if query.starts_with(':') {
+            println!("Unknown command. Use :o [n] or :q");
             continue;
         }
 
@@ -185,55 +188,6 @@ fn detect_kind(dir: &Path) -> Option<ProjectKind> {
     None
 }
 
-fn score(query: &str, text: &str) -> Option<u32> {
-    let query = query.to_lowercase();
-    let text = text.to_lowercase();
-    let mut query_chars = query.chars();
-    let mut wanted = query_chars.next();
-    let mut points = 0;
-    let mut previously_matched = false;
-    let mut previous_char: Option<char> = None;
-    for ch in text.chars() {
-        if wanted == Some(ch) {
-            wanted = query_chars.next();
-            points += 1;
-            if previously_matched {
-                points += CONSECUTIVE_BONUS;
-            }
-            previously_matched = true;
-
-            let at_word_start = match previous_char {
-                None => true,
-                Some(p) => !p.is_alphanumeric(),
-            };
-
-            if at_word_start {
-                points += WORD_START_BONUS;
-            }
-        } else {
-            previously_matched = false;
-        }
-        previous_char = Some(ch);
-    }
-    if wanted.is_none() { Some(points) } else { None }
-}
-
-fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
-    let mut results: Vec<(u32, &Project)> = Vec::new();
-    for project in projects {
-        if let Some(points) = score(query, &project.name()) {
-            results.push((points, project));
-        }
-    }
-
-    results.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.name().len().cmp(&b.1.name().len()))
-    });
-
-    results
-}
-
 fn open(project: &Project, editor: &Editor) -> std::io::Result<()> {
     Command::new(editor.command).arg(&project.path).spawn()?;
     Ok(())
@@ -260,157 +214,21 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
 }
 
 fn choose_editor(project: &Project) -> Option<&'static Editor> {
-    let editor = project.kind.editors();
+    let editors = project.kind.editors();
 
     println!("Open {} with:", project.name());
-    for (i, editor) in editor.iter().enumerate() {
+    for (i, editor) in editors.iter().enumerate() {
         println!("{:>2}. {}", i + 1, editor.name);
     }
 
     let answer = read_input("Choice (Enter = 1): ")?;
-    let index = parse_choice(&answer, editor.len())?;
-    editor.get(index)
+    let index = parse_choice(&answer, editors.len())?;
+    editors.get(index)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn matches(query: &str, text: &str) -> bool {
-        score(query, text).is_some()
-    }
-
-    fn project(name: &str) -> Project {
-        Project::new(PathBuf::from("projects").join(name), ProjectKind::Rust)
-    }
-
-    #[test]
-    fn matches_substring() {
-        assert!(matches("pon", "pong"));
-    }
-
-    #[test]
-    fn ignore_case_in_query() {
-        assert!(matches("PON", "pong"));
-    }
-
-    #[test]
-    fn ignore_case_in_text() {
-        assert!(matches("pon", "PONG"));
-    }
-
-    #[test]
-    fn matches_in_the_middle() {
-        assert!(matches("on", "pong"));
-    }
-
-    #[test]
-    fn rejects_non_matching_query() {
-        assert!(!matches("xyz", "pong"));
-    }
-
-    #[test]
-    fn reject_query_longer_than_text() {
-        assert!(!matches("pongs", "pong"));
-    }
-
-    #[test]
-    fn empty_query_matches_everything() {
-        assert!(matches("", "pong"));
-    }
-
-    #[test]
-    fn subsequence_matches_scattered_letters() {
-        assert!(matches("qlch", "quick-launch"));
-    }
-
-    #[test]
-    fn subsequence_requires_order() {
-        assert!(!matches("hclq", "quick-launch"));
-    }
-
-    #[test]
-    fn subsequence_requires_every_letter() {
-        assert!(!matches("qlz", "quick-launch"));
-    }
-
-    #[test]
-    fn subsequence_ignores_case() {
-        assert!(matches("QL", "quick-launch"));
-    }
-
-    #[test]
-    fn each_text_letter_is_used_once() {
-        assert!(matches("aa", "banana"));
-        assert!(!matches("aaaa", "banana"));
-    }
-
-    #[test]
-    fn score_of_empty_query_is_zero() {
-        assert_eq!(score("", "pong"), Some(0));
-    }
-
-    #[test]
-    fn score_is_none_when_no_match() {
-        assert_eq!(score("xyz", "pong"), None);
-    }
-
-    #[test]
-    fn consecutive_letters_score_higher() {
-        assert!(score("ab", "ab") > score("ab", "axb"));
-    }
-
-    #[test]
-    fn consecutive_bonus_works_in_the_middle() {
-        assert!(score("on", "pong") > score("on", "pxoxn"));
-    }
-
-    #[test]
-    fn long_run_beats_shorter_run() {
-        assert!(score("abc", "abc") > score("abc", "abxc"));
-    }
-
-    #[test]
-    fn word_start_beats_middle_of_word() {
-        assert!(score("l", "launch") > score("l", "ball"));
-    }
-
-    #[test]
-    fn letter_after_dash_is_a_word_start() {
-        assert!(score("l", "quick-launch") > score("l", "quicklaunch"));
-    }
-
-    #[test]
-    fn acronym_match_ranks_higher() {
-        assert!(score("ql", "quick-launch") > score("ql", "quickly"));
-    }
-
-    #[test]
-    fn search_puts_best_match_first() {
-        let projects = vec![project("quickly"), project("quick-launch")];
-        let results = search(&projects, "ql");
-        assert_eq!(results[0].1.name(), "quick-launch");
-    }
-
-    #[test]
-    fn search_excludes_non_matches() {
-        let projects = vec![project("pong"), project("hello")];
-        let results = search(&projects, "pon");
-        assert_eq!(results.len(), 1);
-    }
-
-    #[test]
-    fn search_ties_prefer_shorter_name() {
-        let projects = vec![project("w1-guessing-game"), project("game-template")];
-        let results = search(&projects, "gm");
-        assert_eq!(results[0].1.name(), "game-template");
-    }
-
-    #[test]
-    fn search_empty_query_returns_everything() {
-        let projects = vec![project("w1-guessing-game"), project("game-template")];
-        let results = search(&projects, "");
-        assert_eq!(results.len(), 2);
-    }
 
     #[test]
     fn every_kind_has_at_least_one_editor() {
@@ -422,10 +240,11 @@ mod tests {
 
     #[test]
     fn editor_commands_are_not_empty() {
-        let editors = vec![VS_CODE, RUSTROVER, ANDROID_STUDIO];
-        for editor in editors {
-            assert!(!editor.command.is_empty());
-            assert!(!editor.name.is_empty());
+        for kind in [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node] {
+            for editor in kind.editors() {
+                assert!(!editor.command.is_empty());
+                assert!(!editor.name.is_empty());
+            }
         }
     }
 
