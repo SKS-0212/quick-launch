@@ -1,18 +1,19 @@
+mod command;
 mod editor;
 mod matcher;
 mod project;
 mod scanner;
 mod terminal;
 
-use std::env;
-use std::path::PathBuf;
-use std::time::Instant;
-
+use crate::command::{Command, parse};
 use crate::editor::open;
 use crate::matcher::search;
 use crate::project::Project;
 use crate::scanner::find_projects;
 use crate::terminal::{choose_editor, read_input};
+use std::env;
+use std::path::PathBuf;
+use std::time::Instant;
 
 fn main() {
     let mut found = Vec::new();
@@ -35,25 +36,9 @@ fn main() {
     let mut last_results: Vec<(u32, &Project)> = Vec::new();
 
     while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
-        if query == ":q" {
-            break;
-        }
-
-        if let Some(rest) = query.strip_prefix(":o") {
-            let rest = rest.trim();
-            let index = if rest.is_empty() {
-                0
-            } else {
-                match rest.parse::<usize>() {
-                    Ok(n) if n >= 1 => n - 1,
-                    _ => {
-                        println!("Usage: :o or :o <number>");
-                        continue;
-                    }
-                }
-            };
-
-            match last_results.get(index) {
+        match parse(&query) {
+            Command::Quit => break,
+            Command::Open(index) => match last_results.get(index) {
                 Some((_, project)) => match choose_editor(project) {
                     Some(editor) => {
                         if let Err(e) = open(project, editor) {
@@ -67,25 +52,21 @@ fn main() {
                     None => println!("Cancelled"),
                 },
                 None => println!("No such result. Search first."),
+            },
+            Command::BadOpen => println!("Usage: :o or :o <number>"),
+            Command::Unknown => println!("Unknown command. Use :o [n] or :q"),
+            Command::Search(text) => {
+                last_results = search(&found, &text);
+                for (i, (points, project)) in last_results.iter().take(10).enumerate() {
+                    println!(
+                        "{:>2}. {points:>3} {:?} {} {}",
+                        i + 1,
+                        project.kind,
+                        project.name(),
+                        project.path.display()
+                    );
+                }
             }
-            continue;
-        }
-
-        if query.starts_with(':') {
-            println!("Unknown command. Use :o [n] or :q");
-            continue;
-        }
-
-        last_results = search(&found, &query);
-
-        for (i, (points, project)) in last_results.iter().take(10).enumerate() {
-            println!(
-                "{:>2}. {points:>3} {:?} {} {}",
-                i + 1,
-                project.kind,
-                project.name(),
-                project.path.display()
-            );
         }
     }
 }

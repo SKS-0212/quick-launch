@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn zero_is_rejected() {
-        assert_eq!(parse_choice("0", 3), None)
+        assert_eq!(parse_choice("0", 3), None);
     }
 
     #[test]
