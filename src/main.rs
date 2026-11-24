@@ -13,8 +13,6 @@ use crate::matcher::search;
 use crate::project::Project;
 use crate::scanner::find_projects;
 
-const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
-
 fn main() {
     let mut found = Vec::new();
     let Some(argument) = env::args().nth(1) else {
