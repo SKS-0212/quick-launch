@@ -13,6 +13,18 @@ const MARKERS: &[(&str, ProjectKind)] = &[
 const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
 const CONSECUTIVE_BONUS: u32 = 5;
 const WORD_START_BONUS: u32 = 8;
+const VS_CODE: Editor = Editor {
+    name: "VS Code",
+    command: "code.cmd",
+};
+const RUSTROVER: Editor = Editor {
+    name: "RustRover",
+    command: "rustrover.exe",
+};
+const ANDROID_STUDIO: Editor = Editor {
+    name: "Android Studio",
+    command: r"C:\Program Files\Android\Android Studio\bin\studio64.exe",
+};
 
 #[derive(Debug, Clone, Copy)]
 enum ProjectKind {
@@ -22,11 +34,11 @@ enum ProjectKind {
 }
 
 impl ProjectKind {
-    fn editor(self) -> &'static str {
+    fn editors(self) -> &'static [Editor] {
         match self {
-            ProjectKind::Rust => "code.cmd",
-            ProjectKind::Flutter => "code.exe",
-            ProjectKind::Node => "code.cmd",
+            ProjectKind::Rust => &[VS_CODE, RUSTROVER],
+            ProjectKind::Flutter => &[VS_CODE, ANDROID_STUDIO],
+            ProjectKind::Node => &[VS_CODE],
         }
     }
 }
@@ -50,6 +62,12 @@ impl Project {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Editor {
+    name: &'static str,
+    command: &'static str,
+}
+
 fn main() {
     let mut found = Vec::new();
     let Some(argument) = env::args().nth(1) else {
@@ -71,15 +89,10 @@ fn main() {
     let mut last_results: Vec<(u32, &Project)> = Vec::new();
 
     loop {
-        println!("Search (:o open top results, :q to Quit)");
-        let mut query = String::new();
-        let bytes = stdin().read_line(&mut query).expect("failed to read input");
-
-        if bytes == 0 {
+        let Some(query) = read_input("Search (:o [n] open result n, :q quite)") else {
             break;
-        }
+        };
 
-        let query = query.trim();
         if query == ":q" {
             break;
         }
@@ -99,17 +112,24 @@ fn main() {
             };
 
             match last_results.get(index) {
-                Some((_, project)) => {
-                    if let Err(e) = open(project) {
-                        eprintln!("Could not open {}: {e}", project.path.display());
+                Some((_, project)) => match choose_editor(project) {
+                    Some(editor) => {
+                        if let Err(e) = open(project, editor) {
+                            eprintln!(
+                                "Could not open {} in {}: {e}",
+                                project.path.display(),
+                                editor.name
+                            );
+                        }
                     }
-                }
+                    None => println!("Cancelled"),
+                },
                 None => println!("No such result. Search first."),
             }
             continue;
         }
 
-        last_results = search(&found, query);
+        last_results = search(&found, &query);
 
         for (i, (points, project)) in last_results.iter().take(10).enumerate() {
             println!(
@@ -162,7 +182,6 @@ fn detect_kind(dir: &Path) -> Option<ProjectKind> {
             return Some(*kind);
         }
     }
-
     None
 }
 
@@ -215,11 +234,42 @@ fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
     results
 }
 
-fn open(project: &Project) -> std::io::Result<()> {
-    Command::new(project.kind.editor())
-        .arg(&project.path)
-        .spawn()?;
+fn open(project: &Project, editor: &Editor) -> std::io::Result<()> {
+    Command::new(editor.command).arg(&project.path).spawn()?;
     Ok(())
+}
+
+fn read_input(prompt: &str) -> Option<String> {
+    println!("{prompt}");
+    let mut line = String::new();
+    let bytes = stdin().read_line(&mut line).ok()?;
+    if bytes == 0 {
+        return None;
+    }
+    Some(line.trim().to_string())
+}
+
+fn parse_choice(answer: &str, count: usize) -> Option<usize> {
+    if answer.is_empty() {
+        return Some(0);
+    }
+    match answer.parse::<usize>() {
+        Ok(n) if n >= 1 && n <= count => Some(n - 1),
+        _ => None,
+    }
+}
+
+fn choose_editor(project: &Project) -> Option<&'static Editor> {
+    let editor = project.kind.editors();
+
+    println!("Open {} with:", project.name());
+    for (i, editor) in editor.iter().enumerate() {
+        println!("{:>2}. {}", i + 1, editor.name);
+    }
+
+    let answer = read_input("Choice (Enter = 1): ")?;
+    let index = parse_choice(&answer, editor.len())?;
+    editor.get(index)
 }
 
 #[cfg(test)]
@@ -232,6 +282,7 @@ mod tests {
     fn project(name: &str) -> Project {
         Project::new(PathBuf::from("projects").join(name), ProjectKind::Rust)
     }
+
     #[test]
     fn matches_substring() {
         assert!(matches("pon", "pong"));
@@ -359,5 +410,52 @@ mod tests {
         let projects = vec![project("w1-guessing-game"), project("game-template")];
         let results = search(&projects, "");
         assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn every_kind_has_at_least_one_editor() {
+        let kinds = [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node];
+        for kind in kinds {
+            assert!(!kind.editors().is_empty());
+        }
+    }
+
+    #[test]
+    fn editor_commands_are_not_empty() {
+        let editors = vec![VS_CODE, RUSTROVER, ANDROID_STUDIO];
+        for editor in editors {
+            assert!(!editor.command.is_empty());
+            assert!(!editor.name.is_empty());
+        }
+    }
+
+    #[test]
+    fn empty_answer_means_first() {
+        assert_eq!(parse_choice("", 3), Some(0));
+    }
+
+    #[test]
+    fn number_pick_that_position() {
+        assert_eq!(parse_choice("2", 3), Some(1));
+    }
+
+    #[test]
+    fn zero_is_rejected() {
+        assert_eq!(parse_choice("0", 3), None)
+    }
+
+    #[test]
+    fn too_large_is_rejected() {
+        assert_eq!(parse_choice("4", 3), None);
+    }
+
+    #[test]
+    fn text_is_rejected() {
+        assert_eq!(parse_choice("abc", 3), None)
+    }
+
+    #[test]
+    fn last_option_is_accepted() {
+        assert_eq!(parse_choice("3", 3), Some(2));
     }
 }
