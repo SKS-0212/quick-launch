@@ -1,4 +1,5 @@
-use crate::editor::{Editor, editors_for};
+use crate::editor::{Editor, editors_for, installed};
+use crate::locate::find;
 use crate::project::Project;
 use crate::usage::Usage;
 use std::io::stdin;
@@ -24,7 +25,17 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
 }
 
 pub fn choose_editor(project: &Project, usage: &Usage) -> Option<Editor> {
-    let editors = usage.sorted(project.kind, editors_for(project.kind));
+    let available = installed(editors_for(project.kind), |command| find(command).is_some());
+
+    if available.is_empty() {
+        println!(
+            "No support editor found for {} projects. ",
+            project.kind.label()
+        );
+        return None;
+    }
+
+    let editors = usage.sorted(project.kind, &available);
 
     println!("Open {} with:", project.name());
     for (i, editor) in editors.iter().enumerate() {

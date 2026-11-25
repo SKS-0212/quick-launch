@@ -33,10 +33,17 @@ pub fn editors_for(kind: ProjectKind) -> &'static [Editor] {
     }
 }
 
+pub fn installed(editors: &[Editor], exists: impl Fn(&str) -> bool) -> Vec<Editor> {
+    editors
+        .iter()
+        .copied()
+        .filter(|editor| exists(editor.command))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::ProjectKind;
 
     #[test]
     fn every_kind_has_at_least_one_editor() {
@@ -54,5 +61,33 @@ mod tests {
                 assert!(!editor.name.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn installed_keeps_only_found_editors() {
+        let result = installed(editors_for(ProjectKind::Rust), |command| {
+            command == "rustrover.exe"
+        });
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "RustRover");
+    }
+
+    #[test]
+    fn installed_keeps_order() {
+        let defaults = editors_for(ProjectKind::Rust);
+
+        let result = installed(defaults, |_| true);
+
+        assert_eq!(result.len(), defaults.len());
+        assert_eq!(result[0].name, "VS Code");
+        assert_eq!(result[1].name, "RustRover");
+    }
+
+    #[test]
+    fn nothing_found_gives_empty_list() {
+        let result = installed(editors_for(ProjectKind::Rust), |_| false);
+
+        assert!(result.is_empty());
     }
 }

@@ -73,7 +73,7 @@ fn main() {
                             editor.name
                         ),
                     },
-                    None => println!("Cancelled"),
+                    None => println!("Nothing opened."),
                 },
                 None => println!("No such result. Search first."),
             },
