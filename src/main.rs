@@ -1,4 +1,5 @@
 mod command;
+mod config;
 mod editor;
 mod locate;
 mod matcher;
