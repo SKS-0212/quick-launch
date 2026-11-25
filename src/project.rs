@@ -6,7 +6,7 @@ const MARKERS: &[(&str, ProjectKind)] = &[
     ("package.json", ProjectKind::Node),
 ];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectKind {
     Rust,
     Flutter,

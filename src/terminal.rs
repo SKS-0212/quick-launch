@@ -1,5 +1,6 @@
 use crate::editor::{Editor, editors_for};
 use crate::project::Project;
+use crate::usage::Usage;
 use std::io::stdin;
 
 pub fn read_input(prompt: &str) -> Option<String> {
@@ -22,8 +23,8 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
     }
 }
 
-pub fn choose_editor(project: &Project) -> Option<&'static Editor> {
-    let editors = editors_for(project.kind);
+pub fn choose_editor(project: &Project, usage: &Usage) -> Option<Editor> {
+    let editors = usage.sorted(project.kind, editors_for(project.kind));
 
     println!("Open {} with:", project.name());
     for (i, editor) in editors.iter().enumerate() {
@@ -32,7 +33,7 @@ pub fn choose_editor(project: &Project) -> Option<&'static Editor> {
 
     let answer = read_input("Choice (Enter = 1): ")?;
     let index = parse_choice(&answer, editors.len())?;
-    editors.get(index)
+    editors.get(index).copied()
 }
 
 #[cfg(test)]

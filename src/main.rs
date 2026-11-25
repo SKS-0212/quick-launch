@@ -4,6 +4,7 @@ mod matcher;
 mod project;
 mod scanner;
 mod terminal;
+mod usage;
 
 use crate::command::{Command, parse};
 use crate::editor::open;
@@ -11,6 +12,7 @@ use crate::matcher::search;
 use crate::project::Project;
 use crate::scanner::find_projects;
 use crate::terminal::{choose_editor, read_input};
+use crate::usage::Usage;
 use std::env;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -35,20 +37,21 @@ fn main() {
 
     let mut last_results: Vec<(u32, &Project)> = Vec::new();
 
+    let mut usage = Usage::default();
+
     while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
         match parse(&query) {
             Command::Quit => break,
             Command::Open(index) => match last_results.get(index) {
-                Some((_, project)) => match choose_editor(project) {
-                    Some(editor) => {
-                        if let Err(e) = open(project, editor) {
-                            eprintln!(
-                                "Could not open {} in {}: {e}",
-                                project.path.display(),
-                                editor.name
-                            );
-                        }
-                    }
+                Some((_, project)) => match choose_editor(project, &usage) {
+                    Some(editor) => match open(project, &editor) {
+                        Ok(()) => usage.record(project.kind, editor.name),
+                        Err(e) => eprintln!(
+                            "Could not open {} in {}: {e}",
+                            project.path.display(),
+                            editor.name
+                        ),
+                    },
                     None => println!("Cancelled"),
                 },
                 None => println!("No such result. Search first."),
