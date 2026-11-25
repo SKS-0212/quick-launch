@@ -1,5 +1,6 @@
 mod command;
 mod editor;
+mod locate;
 mod matcher;
 mod project;
 mod scanner;
