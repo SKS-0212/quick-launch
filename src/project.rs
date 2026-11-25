@@ -13,6 +13,25 @@ pub enum ProjectKind {
     Node,
 }
 
+impl ProjectKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProjectKind::Rust => "Rust",
+            ProjectKind::Flutter => "Flutter",
+            ProjectKind::Node => "Node",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "Rust" => Some(ProjectKind::Rust),
+            "Flutter" => Some(ProjectKind::Flutter),
+            "Node" => Some(ProjectKind::Node),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Project {
     pub path: PathBuf,
@@ -39,4 +58,17 @@ pub fn detect_kind(dir: &Path) -> Option<ProjectKind> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn label_round_trip() {
+        let kinds = vec![ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node];
+        for kind in kinds {
+            assert_eq!(ProjectKind::from_label(kind.label()), Some(kind))
+        }
+    }
 }

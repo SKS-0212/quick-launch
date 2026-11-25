@@ -12,7 +12,7 @@ use crate::matcher::search;
 use crate::project::Project;
 use crate::scanner::find_projects;
 use crate::terminal::{choose_editor, read_input};
-use crate::usage::Usage;
+use crate::usage::{Usage, default_path};
 use std::env;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -37,7 +37,20 @@ fn main() {
 
     let mut last_results: Vec<(u32, &Project)> = Vec::new();
 
+    let mut usage_path = default_path();
     let mut usage = Usage::default();
+    if let Some(path) = &usage_path {
+        match Usage::load(path) {
+            Ok(loaded) => usage = loaded,
+            Err(e) => {
+                eprintln!(
+                    "Warning: could not read {}: {e}. Counts will not be saved.",
+                    path.display()
+                );
+                usage_path = None;
+            }
+        }
+    }
 
     while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
         match parse(&query) {
@@ -45,7 +58,14 @@ fn main() {
             Command::Open(index) => match last_results.get(index) {
                 Some((_, project)) => match choose_editor(project, &usage) {
                     Some(editor) => match open(project, &editor) {
-                        Ok(()) => usage.record(project.kind, editor.name),
+                        Ok(()) => {
+                            usage.record(project.kind, editor.name);
+                            if let Some(path) = &usage_path
+                                && let Err(e) = usage.save(path)
+                            {
+                                eprintln!("Warning: could not save {}: {e}", path.display());
+                            }
+                        }
                         Err(e) => eprintln!(
                             "Could not open {} in {}: {e}",
                             project.path.display(),
