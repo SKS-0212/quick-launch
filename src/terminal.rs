@@ -1,4 +1,5 @@
-use crate::editor::{Editor, editors_for, installed};
+use crate::config::EditorEntry;
+use crate::editor::{Editor, all_editors, installed};
 use crate::locate::find;
 use crate::project::Project;
 use crate::usage::Usage;
@@ -24,8 +25,8 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
     }
 }
 
-pub fn choose_editor(project: &Project, usage: &Usage) -> Option<Editor> {
-    let available = installed(&editors_for(project.kind), |command| {
+pub fn choose_editor(project: &Project, usage: &Usage, custom: &[EditorEntry]) -> Option<Editor> {
+    let available = installed(&all_editors(project.kind, custom), |command| {
         find(command).is_some()
     });
 

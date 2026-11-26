@@ -9,6 +9,7 @@ mod terminal;
 mod usage;
 
 use crate::command::{Command, parse};
+use crate::config::{config_path, load_config};
 use crate::editor::open;
 use crate::matcher::search;
 use crate::project::Project;
@@ -54,11 +55,24 @@ fn main() {
         }
     }
 
+    let mut custom = Vec::new();
+    if let Some(path) = config_path() {
+        match load_config(&path) {
+            Ok((entries, errors)) => {
+                for error in errors {
+                    eprintln!("Warning: {}: {error}", path.display())
+                }
+                custom = entries;
+            }
+            Err(e) => eprintln!("Warning: could not read {}: {e}", path.display()),
+        }
+    }
+
     while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
         match parse(&query) {
             Command::Quit => break,
             Command::Open(index) => match last_results.get(index) {
-                Some((_, project)) => match choose_editor(project, &usage) {
+                Some((_, project)) => match choose_editor(project, &usage, &custom) {
                     Some(editor) => match open(project, &editor) {
                         Ok(()) => {
                             usage.record(project.kind, &editor.name);

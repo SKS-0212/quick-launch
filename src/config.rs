@@ -1,6 +1,10 @@
 use crate::project::ProjectKind;
+use std::env;
 use std::fmt;
 use std::fmt::Formatter;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 #[derive(Debug, PartialEq)]
@@ -90,6 +94,23 @@ pub fn parse_config(text: &str) -> (Vec<EditorEntry>, Vec<LineError>) {
     }
 
     (entries, errors)
+}
+
+pub fn load_config(path: &Path) -> std::io::Result<(Vec<EditorEntry>, Vec<LineError>)> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(parse_config(&text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    let appdata = env::var_os("APPDATA")?;
+    Some(
+        PathBuf::from(appdata)
+            .join("quick-launch")
+            .join("config.txt"),
+    )
 }
 
 #[cfg(test)]
@@ -219,6 +240,35 @@ mod tests {
 
         assert_eq!(entries, vec![zed()]);
         assert!(errors.is_empty());
+    }
+
+    /// A temporary file location that no other test uses.
+    fn temp_file(name: &str) -> PathBuf {
+        let path = env::temp_dir().join(format!("quick-launch-config-{name}.txt"));
+        let _ = fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn missing_config_file_gives_nothing() {
+        let path = temp_file("missing_config_file_gives_nothing");
+
+        let (entries, errors) = load_config(&path).unwrap();
+
+        assert!(entries.is_empty());
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn load_config_reads_the_file() {
+        let path = temp_file("load_config_reads_the_file");
+        fs::write(&path, "Rust|Zed|zed.exe").unwrap();
+
+        let (entries, errors) = load_config(&path).unwrap();
+
+        assert_eq!(entries, vec![zed()]);
+        assert!(errors.is_empty());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
