@@ -25,7 +25,9 @@ fn parse_choice(answer: &str, count: usize) -> Option<usize> {
 }
 
 pub fn choose_editor(project: &Project, usage: &Usage) -> Option<Editor> {
-    let available = installed(editors_for(project.kind), |command| find(command).is_some());
+    let available = installed(&editors_for(project.kind), |command| {
+        find(command).is_some()
+    });
 
     if available.is_empty() {
         println!(
@@ -44,7 +46,7 @@ pub fn choose_editor(project: &Project, usage: &Usage) -> Option<Editor> {
 
     let answer = read_input("Choice (Enter = 1): ")?;
     let index = parse_choice(&answer, editors.len())?;
-    editors.get(index).copied()
+    editors.get(index).cloned()
 }
 
 #[cfg(test)]

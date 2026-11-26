@@ -24,7 +24,7 @@ impl Usage {
 
     pub fn sorted(&self, kind: ProjectKind, editors: &[Editor]) -> Vec<Editor> {
         let mut list = editors.to_vec();
-        list.sort_by_key(|e| std::cmp::Reverse(self.count(kind, e.name)));
+        list.sort_by_key(|e| std::cmp::Reverse(self.count(kind, &e.name)));
         list
     }
 
@@ -126,7 +126,7 @@ mod tests {
 
     /// Collects just the names, so two editor lists are easy to compare.
     fn names(editors: &[Editor]) -> Vec<&str> {
-        editors.iter().map(|e| e.name).collect()
+        editors.iter().map(|e| e.name.as_str()).collect()
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
         let mut usage = Usage::default();
         usage.record(ProjectKind::Rust, "RustRover");
 
-        let result = usage.sorted(ProjectKind::Rust, editors_for(ProjectKind::Rust));
+        let result = usage.sorted(ProjectKind::Rust, &editors_for(ProjectKind::Rust));
 
         assert_eq!(result[0].name, "RustRover");
     }
@@ -143,9 +143,9 @@ mod tests {
     fn ties_keep_default_order() {
         let defaults = editors_for(ProjectKind::Rust);
 
-        let result = Usage::default().sorted(ProjectKind::Rust, defaults);
+        let result = Usage::default().sorted(ProjectKind::Rust, &defaults);
 
-        assert_eq!(names(&result), names(defaults));
+        assert_eq!(names(&result), names(&defaults));
     }
 
     #[test]
@@ -156,9 +156,9 @@ mod tests {
         usage.record(ProjectKind::Rust, "Android Studio");
         let defaults = editors_for(ProjectKind::Flutter);
 
-        let result = usage.sorted(ProjectKind::Flutter, defaults);
+        let result = usage.sorted(ProjectKind::Flutter, &defaults);
 
-        assert_eq!(names(&result), names(defaults));
+        assert_eq!(names(&result), names(&defaults));
     }
 
     #[test]
@@ -167,7 +167,7 @@ mod tests {
         usage.record(ProjectKind::Rust, "RustRover");
         let defaults = editors_for(ProjectKind::Rust);
 
-        let result = usage.sorted(ProjectKind::Rust, defaults);
+        let result = usage.sorted(ProjectKind::Rust, &defaults);
 
         assert_eq!(result.len(), defaults.len());
     }

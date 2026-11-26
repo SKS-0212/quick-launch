@@ -61,7 +61,7 @@ fn main() {
                 Some((_, project)) => match choose_editor(project, &usage) {
                     Some(editor) => match open(project, &editor) {
                         Ok(()) => {
-                            usage.record(project.kind, editor.name);
+                            usage.record(project.kind, &editor.name);
                             if let Some(path) = &usage_path
                                 && let Err(e) = usage.save(path)
                             {
