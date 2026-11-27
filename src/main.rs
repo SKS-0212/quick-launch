@@ -1,148 +1,113 @@
+// A release build has no console window behind it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
 mod cache;
-mod command;
 mod config;
 mod editor;
+mod hotkey;
+mod icon;
+mod item;
 mod locate;
 mod matcher;
+mod opener;
+mod paths;
 mod project;
+mod refresh;
 mod scanner;
-mod terminal;
+mod state;
 mod usage;
+mod win;
 
-use crate::command::{Command, parse};
-use crate::config::{config_path, load_config};
-use crate::editor::open;
-use crate::matcher::search;
-use crate::project::Project;
-use crate::scanner::find_projects;
-use crate::terminal::{choose_editor, read_input};
-use crate::usage::{Usage, default_path};
-use std::env;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use crate::app::{App, EMPTY_HEIGHT, Options, TITLE, WIDTH};
+use eframe::egui;
+use std::path::PathBuf;
 
-fn scan(root: &Path, cache_file: Option<&Path>) -> std::io::Result<Vec<Project>> {
-    let mut found = Vec::new();
-    find_projects(root, &mut found)?;
-    if let Some(path) = cache_file
-        && let Err(e) = cache::save(path, root, &found)
-    {
-        eprintln!("Warning: could not save {}: {e}", path.display());
-    }
-    Ok(found)
-}
-
-fn load_cached(root: &Path, cache_file: Option<&Path>) -> Option<Vec<Project>> {
-    let path = cache_file?;
-    match cache::load(path, root) {
-        Ok(projects) => projects,
-        Err(e) => {
-            eprintln!("Warning: could not read {}: {e}", path.display());
-            None
+/// `quick-launch [--hidden] [--keep-open] [--query <text>] [folder ...]`
+fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Options {
+    let mut options = Options::default();
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--hidden" => options.hidden = true,
+            "--keep-open" => options.keep_open = true,
+            "--query" => options.query = arguments.next().unwrap_or_default(),
+            _ => {
+                // A relative folder such as `.` is made complete, so the cache
+                // can tell folders apart.
+                let path = PathBuf::from(argument);
+                options
+                    .folders
+                    .push(std::path::absolute(&path).unwrap_or(path));
+            }
         }
     }
+    options
 }
 
 fn main() {
-    let Some(argument) = env::args().nth(1) else {
-        eprintln!("Usage: quick-launch <folder>");
+    let options = parse_arguments(std::env::args().skip(1));
+
+    if !win::claim_single_instance() {
+        return;
+    }
+
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(TITLE)
+        .with_inner_size([WIDTH, EMPTY_HEIGHT])
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_visible(!options.hidden)
+        .with_icon(egui::IconData {
+            rgba: icon::rgba(),
+            width: icon::SIZE as u32,
+            height: icon::SIZE as u32,
+        });
+    let native = eframe::NativeOptions {
+        viewport,
+        centered: true,
+        ..Default::default()
+    };
+
+    let result = eframe::run_native(
+        TITLE,
+        native,
+        Box::new(|creation| Ok(Box::new(App::new(&creation.egui_ctx, options)))),
+    );
+    if let Err(e) = result {
+        win::error_box(&format!("Quick Launch could not start: {e}"));
         std::process::exit(1);
-    };
+    }
+}
 
-    let root = std::path::absolute(&argument).unwrap_or_else(|_| PathBuf::from(&argument));
-    let cache_file = cache::cache_path();
-    let start = Instant::now();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let found = match load_cached(&root, cache_file.as_deref()) {
-        Some(projects) => {
-            println!("Loaded from cache in {:?}", start.elapsed());
-            projects
-        }
-        None => {
-            println!("Scanning: {}", root.display());
-            match scan(&root, cache_file.as_deref()) {
-                Ok(projects) => {
-                    println!("Scanning took {:?}", start.elapsed());
-                    projects
-                }
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
-            }
-        }
-    };
-
-    println!("Found {} projects: ", found.len());
-
-    let mut last_results: Vec<(u32, &Project)> = Vec::new();
-
-    let mut usage_path = default_path();
-    let mut usage = Usage::default();
-    if let Some(path) = &usage_path {
-        match Usage::load(path) {
-            Ok(loaded) => usage = loaded,
-            Err(e) => {
-                eprintln!(
-                    "Warning: could not read {}: {e}. Counts will not be saved.",
-                    path.display()
-                );
-                usage_path = None;
-            }
-        }
+    fn parse(words: &[&str]) -> Options {
+        parse_arguments(words.iter().map(|word| word.to_string()))
     }
 
-    let mut custom = Vec::new();
-    if let Some(path) = config_path() {
-        match load_config(&path) {
-            Ok((entries, errors)) => {
-                for error in errors {
-                    eprintln!("Warning: {}: {error}", path.display())
-                }
-                custom = entries;
-            }
-            Err(e) => eprintln!("Warning: could not read {}: {e}", path.display()),
-        }
+    #[test]
+    fn no_arguments_gives_the_defaults() {
+        assert_eq!(parse(&[]), Options::default());
     }
 
-    while let Some(query) = read_input("Search (:o [n] open result n, :q quit)") {
-        match parse(&query) {
-            Command::Quit => break,
-            Command::Open(index) => match last_results.get(index) {
-                Some((_, project)) => match choose_editor(project, &usage, &custom) {
-                    Some(editor) => match open(project, &editor) {
-                        Ok(()) => {
-                            usage.record(project.kind, &editor.name);
-                            if let Some(path) = &usage_path
-                                && let Err(e) = usage.save(path)
-                            {
-                                eprintln!("Warning: could not save {}: {e}", path.display());
-                            }
-                        }
-                        Err(e) => eprintln!(
-                            "Could not open {} in {}: {e}",
-                            project.path.display(),
-                            editor.name
-                        ),
-                    },
-                    None => println!("Nothing opened."),
-                },
-                None => println!("No such result. Search first."),
-            },
-            Command::BadOpen => println!("Usage: :o or :o <number>"),
-            Command::Unknown => println!("Unknown command. Use :o [n] or :q"),
-            Command::Search(text) => {
-                last_results = search(&found, &text);
-                for (i, (points, project)) in last_results.iter().take(10).enumerate() {
-                    println!(
-                        "{:>2}. {points:>3} {:?} {} {}",
-                        i + 1,
-                        project.kind,
-                        project.name(),
-                        project.path.display()
-                    );
-                }
-            }
-        }
+    #[test]
+    fn reads_the_flags() {
+        let options = parse(&["--hidden", "--keep-open", "--query", "app"]);
+
+        assert!(options.hidden);
+        assert!(options.keep_open);
+        assert_eq!(options.query, "app");
+    }
+
+    #[test]
+    fn other_words_are_folders() {
+        let options = parse(&[r"D:\Code"]);
+
+        assert_eq!(options.folders, [PathBuf::from(r"D:\Code")]);
     }
 }

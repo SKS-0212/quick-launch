@@ -1,9 +1,9 @@
 use crate::editor::Editor;
 use crate::project::ProjectKind;
 use std::collections::HashMap;
+use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::{env, fs};
+use std::path::Path;
 
 #[derive(Default)]
 pub struct Usage {
@@ -71,15 +71,6 @@ impl Usage {
         }
         fs::write(path, self.to_text())
     }
-}
-
-pub fn default_path() -> Option<PathBuf> {
-    let appdata = env::var_os("APPDATA")?;
-    Some(
-        PathBuf::from(appdata)
-            .join("quick-launch")
-            .join("usage.txt"),
-    )
 }
 
 #[cfg(test)]
@@ -207,7 +198,7 @@ mod tests {
     fn bad_lines_are_skipped() {
         let text = "garbage\n\
                     Rust|VS Code|abc\n\
-                    Python|VS Code|1\n\
+                    Cobol|VS Code|1\n\
                     Rust|RustRover|4\n";
 
         let usage = Usage::from_text(text);

@@ -1,8 +1,7 @@
 use crate::config::EditorEntry;
-use crate::project::{Project, ProjectKind};
-use std::process::Command;
+use crate::project::ProjectKind;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Editor {
     pub name: String,
     pub command: String,
@@ -17,7 +16,7 @@ impl Editor {
     }
 }
 
-fn vs_code() -> Editor {
+pub fn vs_code() -> Editor {
     Editor::new("VS Code", "code.cmd")
 }
 
@@ -32,9 +31,16 @@ fn android_studio() -> Editor {
     )
 }
 
-pub fn open(project: &Project, editor: &Editor) -> std::io::Result<()> {
-    Command::new(&editor.command).arg(&project.path).spawn()?;
-    Ok(())
+fn intellij() -> Editor {
+    Editor::new("IntelliJ IDEA", "idea64.exe")
+}
+
+fn pycharm() -> Editor {
+    Editor::new("PyCharm", "pycharm64.exe")
+}
+
+fn goland() -> Editor {
+    Editor::new("GoLand", "goland64.exe")
 }
 
 pub fn editors_for(kind: ProjectKind) -> Vec<Editor> {
@@ -42,6 +48,9 @@ pub fn editors_for(kind: ProjectKind) -> Vec<Editor> {
         ProjectKind::Rust => vec![vs_code(), rustrover()],
         ProjectKind::Flutter => vec![vs_code(), android_studio()],
         ProjectKind::Node => vec![vs_code()],
+        ProjectKind::Python => vec![vs_code(), pycharm()],
+        ProjectKind::Java => vec![vs_code(), intellij(), android_studio()],
+        ProjectKind::Go => vec![vs_code(), goland()],
     }
 }
 
@@ -77,15 +86,14 @@ mod tests {
     }
     #[test]
     fn every_kind_has_at_least_one_editor() {
-        let kinds = [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node];
-        for kind in kinds {
+        for kind in ProjectKind::ALL {
             assert!(!editors_for(kind).is_empty());
         }
     }
 
     #[test]
     fn editor_commands_are_not_empty() {
-        for kind in [ProjectKind::Rust, ProjectKind::Flutter, ProjectKind::Node] {
+        for kind in ProjectKind::ALL {
             for editor in editors_for(kind) {
                 assert!(!editor.command.is_empty());
                 assert!(!editor.name.is_empty());

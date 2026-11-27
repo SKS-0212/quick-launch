@@ -2,5 +2,29 @@
 name = "quick-launch"
 version = "0.1.0"
 edition = "2024"
+description = "A keyboard launcher that finds your coding projects and opens them in the right editor."
+repository = "https://github.com/SKS-0212/quick-launch"
 
 [dependencies]
+# The window and widgets. Only the parts needed on Windows are enabled.
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
+
+[target.'cfg(windows)'.dependencies]
+# Raw bindings to the Windows API: hotkey, tray icon, single instance, autostart.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

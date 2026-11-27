@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn find_in(command: &str, folders: &[PathBuf]) -> Option<PathBuf> {
@@ -16,10 +17,46 @@ pub fn find_in(command: &str, folders: &[PathBuf]) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Looks for `<root>\<any folder>\bin\<command>`. Many editors install this way,
+/// with the version in the folder name, and never add themselves to `PATH`.
+pub fn find_installed(command: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    for root in roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        // Newest version first, going by the folder name.
+        folders.sort_by(|a, b| b.cmp(a));
+
+        let found = folders
+            .iter()
+            .map(|folder| folder.join("bin").join(command))
+            .find(|candidate| candidate.is_file());
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+fn install_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("Programs"));
+    }
+    if let Some(programs) = env::var_os("ProgramFiles") {
+        let programs = PathBuf::from(programs);
+        roots.push(programs.join("JetBrains"));
+        roots.push(programs);
+    }
+    roots
+}
+
+/// Finds a program: first on `PATH`, then in the usual install folders.
 pub fn find(command: &str) -> Option<PathBuf> {
-    let value = env::var_os("PATH")?;
+    let value = env::var_os("PATH").unwrap_or_default();
     let folders: Vec<PathBuf> = env::split_paths(&value).collect();
-    find_in(command, &folders)
+    find_in(command, &folders).or_else(|| find_installed(command, &install_roots()))
 }
 
 #[cfg(test)]
@@ -32,6 +69,32 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn finds_the_newest_installed_version() {
+        let root = temp_folder("finds_the_newest_installed_version");
+        for version in ["Tool 2025.1", "Tool 2026.2"] {
+            let bin = root.join(version).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("tool.exe"), "").unwrap();
+        }
+
+        let result = find_installed("tool.exe", std::slice::from_ref(&root));
+
+        let newest = root.join("Tool 2026.2").join("bin").join("tool.exe");
+        assert_eq!(result, Some(newest));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_install_folder_is_none() {
+        let root = temp_folder("missing_install_folder_is_none");
+
+        let result = find_installed("tool.exe", &[root.join("nothing")]);
+
+        assert_eq!(result, None);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

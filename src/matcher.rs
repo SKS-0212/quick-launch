@@ -1,4 +1,4 @@
-use crate::project::Project;
+use crate::item::Item;
 
 const CONSECUTIVE_BONUS: u32 = 5;
 const WORD_START_BONUS: u32 = 8;
@@ -35,16 +35,20 @@ fn score(query: &str, text: &str) -> Option<u32> {
     }
     if wanted.is_none() { Some(points) } else { None }
 }
-pub fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project)> {
-    let mut results: Vec<(u32, &Project)> = Vec::new();
-    for project in projects {
-        if let Some(points) = score(query, &project.name()) {
-            results.push((points, project));
+
+/// Every item whose name matches, best first. Equal scores put projects before
+/// folders and files, and then shorter names first.
+pub fn search<'a>(items: &'a [Item], query: &str) -> Vec<(u32, &'a Item)> {
+    let mut results: Vec<(u32, &Item)> = Vec::new();
+    for item in items {
+        if let Some(points) = score(query, item.name()) {
+            results.push((points, item));
         }
     }
 
     results.sort_by(|a, b| {
         b.0.cmp(&a.0)
+            .then_with(|| a.1.kind.rank().cmp(&b.1.kind.rank()))
             .then_with(|| a.1.name().len().cmp(&b.1.name().len()))
     });
 
@@ -54,14 +58,30 @@ pub fn search<'a>(projects: &'a [Project], query: &str) -> Vec<(u32, &'a Project
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::ItemKind;
     use crate::project::ProjectKind;
     use std::path::PathBuf;
     fn matches(query: &str, text: &str) -> bool {
         score(query, text).is_some()
     }
 
-    fn project(name: &str) -> Project {
-        Project::new(PathBuf::from("projects").join(name), ProjectKind::Rust)
+    fn project(name: &str) -> Item {
+        Item::new(
+            PathBuf::from("projects").join(name),
+            ItemKind::Project(ProjectKind::Rust),
+        )
+    }
+
+    #[test]
+    fn search_ties_prefer_projects_over_files() {
+        let items = vec![
+            Item::new(PathBuf::from("app"), ItemKind::File),
+            project("app-two"),
+        ];
+
+        let results = search(&items, "app");
+
+        assert_eq!(results[0].1.name(), "app-two");
     }
 
     #[test]

@@ -1,5 +1,15 @@
+//! The settings file, `config.txt`. One setting per line:
+//!
+//! ```text
+//! folder|D:\Code                   where to look for projects
+//! files|D:\Documents               also search the files in here
+//! open|.md|notepad.exe             the program for a file type
+//! hotkey|Alt+Shift+Space            the keys that open the window
+//! Rust|Zed|zed.exe                 an extra editor for a project kind
+//! ```
+
+use crate::hotkey::Hotkey;
 use crate::project::ProjectKind;
-use std::env;
 use std::fmt;
 use std::fmt::Formatter;
 use std::fs;
@@ -14,12 +24,32 @@ pub struct EditorEntry {
     pub command: String,
 }
 
+/// The program to open one type of file with.
+#[derive(Debug, PartialEq)]
+pub struct FileTool {
+    /// Lower case, without the dot: `md`.
+    pub extension: String,
+    pub command: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Config {
+    pub editors: Vec<EditorEntry>,
+    pub folders: Vec<PathBuf>,
+    pub file_folders: Vec<PathBuf>,
+    pub tools: Vec<FileTool>,
+    pub hotkey: Option<Hotkey>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum ConfigError {
     MissingPart,
     UnknownKind(String),
     EmptyName,
     EmptyCommand,
+    EmptyFolder,
+    BadOpenLine,
+    BadHotkey(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -29,6 +59,9 @@ impl fmt::Display for ConfigError {
             ConfigError::UnknownKind(kind) => write!(f, "unknown project kind '{kind}'"),
             ConfigError::EmptyName => write!(f, "editor name is empty"),
             ConfigError::EmptyCommand => write!(f, "editor command is empty"),
+            ConfigError::EmptyFolder => write!(f, "folder path is empty"),
+            ConfigError::BadOpenLine => write!(f, "expected open|.extension|command"),
+            ConfigError::BadHotkey(text) => write!(f, "unknown hotkey '{text}'"),
         }
     }
 }
@@ -73,8 +106,55 @@ impl fmt::Display for LineError {
     }
 }
 
-pub fn parse_config(text: &str) -> (Vec<EditorEntry>, Vec<LineError>) {
-    let mut entries = Vec::new();
+/// What one meaningful line of the file says.
+enum Line {
+    Editor(EditorEntry),
+    Folder(PathBuf),
+    Files(PathBuf),
+    Tool(FileTool),
+    Hotkey(Hotkey),
+}
+
+fn folder(text: &str) -> Result<PathBuf, ConfigError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(ConfigError::EmptyFolder);
+    }
+    Ok(PathBuf::from(text))
+}
+
+fn file_tool(text: &str) -> Result<FileTool, ConfigError> {
+    let (extension, command) = text.split_once('|').ok_or(ConfigError::BadOpenLine)?;
+    let extension = extension.trim().strip_prefix('.').unwrap_or_default();
+    let command = command.trim();
+    if extension.is_empty() || command.is_empty() {
+        return Err(ConfigError::BadOpenLine);
+    }
+    Ok(FileTool {
+        extension: extension.to_lowercase(),
+        command: command.to_string(),
+    })
+}
+
+/// The first word picks the setting. Anything else is read as an editor line.
+fn parse_line(line: &str) -> Result<Line, ConfigError> {
+    let (word, rest) = line.split_once('|').unwrap_or((line, ""));
+    match word.trim().to_ascii_lowercase().as_str() {
+        "folder" => folder(rest).map(Line::Folder),
+        "files" => folder(rest).map(Line::Files),
+        "open" => file_tool(rest).map(Line::Tool),
+        "hotkey" => {
+            let text = rest.trim();
+            text.parse()
+                .map(Line::Hotkey)
+                .map_err(|_| ConfigError::BadHotkey(text.to_string()))
+        }
+        _ => line.parse().map(Line::Editor),
+    }
+}
+
+pub fn parse_config(text: &str) -> (Config, Vec<LineError>) {
+    let mut config = Config::default();
     let mut errors = Vec::new();
     let text = text.trim_start_matches('\u{feff}');
 
@@ -84,8 +164,12 @@ pub fn parse_config(text: &str) -> (Vec<EditorEntry>, Vec<LineError>) {
             continue;
         }
 
-        match line.parse::<EditorEntry>() {
-            Ok(entry) => entries.push(entry),
+        match parse_line(line) {
+            Ok(Line::Editor(entry)) => config.editors.push(entry),
+            Ok(Line::Folder(path)) => config.folders.push(path),
+            Ok(Line::Files(path)) => config.file_folders.push(path),
+            Ok(Line::Tool(tool)) => config.tools.push(tool),
+            Ok(Line::Hotkey(hotkey)) => config.hotkey = Some(hotkey),
             Err(error) => errors.push(LineError {
                 line: index + 1,
                 error,
@@ -93,24 +177,53 @@ pub fn parse_config(text: &str) -> (Vec<EditorEntry>, Vec<LineError>) {
         }
     }
 
-    (entries, errors)
+    (config, errors)
 }
 
-pub fn load_config(path: &Path) -> std::io::Result<(Vec<EditorEntry>, Vec<LineError>)> {
+pub fn load_config(path: &Path) -> std::io::Result<(Config, Vec<LineError>)> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(parse_config(&text)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok((Config::default(), Vec::new())),
         Err(e) => Err(e),
     }
 }
 
-pub fn config_path() -> Option<PathBuf> {
-    let appdata = env::var_os("APPDATA")?;
-    Some(
-        PathBuf::from(appdata)
-            .join("quick-launch")
-            .join("config.txt"),
+/// The settings file written on the first run, with the options explained.
+pub fn starter_config(home: &Path) -> String {
+    format!(
+        r"# quick-launch settings. Lines starting with # are ignored.
+# After saving, choose Rescan from the tray icon menu.
+
+# Where to look for coding projects. Add one line per folder.
+folder|{home}
+# folder|D:\Code
+
+# Also search the files and folders inside these.
+# files|{home}\Documents
+
+# Open a file type with a particular program.
+# open|.md|notepad.exe
+
+# The keys that open the window. Restart quick-launch after changing them.
+# hotkey|Alt+Shift+Space
+
+# Add an editor: kind|name|command
+# Kinds: Rust, Flutter, Node, Python, Java, Go
+# Rust|Zed|zed.exe
+",
+        home = home.display()
     )
+}
+
+/// Writes the starter file if there is no settings file yet.
+pub fn ensure_config(path: &Path, home: &Path) -> std::io::Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(path, starter_config(home))
 }
 
 #[cfg(test)]
@@ -158,9 +271,9 @@ mod tests {
 
     #[test]
     fn unknown_kind_is_error() {
-        let result = "Python|Zed|zed.exe".parse::<EditorEntry>();
+        let result = "Cobol|Zed|zed.exe".parse::<EditorEntry>();
 
-        assert_eq!(result, Err(ConfigError::UnknownKind("Python".to_string())));
+        assert_eq!(result, Err(ConfigError::UnknownKind("Cobol".to_string())));
     }
 
     #[test]
@@ -179,42 +292,42 @@ mod tests {
 
     #[test]
     fn error_message_names_the_kind() {
-        let message = ConfigError::UnknownKind("Python".to_string()).to_string();
+        let message = ConfigError::UnknownKind("Cobol".to_string()).to_string();
 
-        assert_eq!(message, "unknown project kind 'Python'");
+        assert_eq!(message, "unknown project kind 'Cobol'");
     }
 
     #[test]
     fn empty_text_gives_nothing() {
-        let (entries, errors) = parse_config("");
+        let (config, errors) = parse_config("");
 
-        assert!(entries.is_empty());
+        assert_eq!(config, Config::default());
         assert!(errors.is_empty());
     }
 
     #[test]
     fn reads_lines_in_order() {
-        let (entries, errors) = parse_config("Rust|Zed|zed.exe\nNode|Other|o.exe\n");
+        let (config, errors) = parse_config("Rust|Zed|zed.exe\nNode|Other|o.exe\n");
 
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].name, "Zed");
-        assert_eq!(entries[1].name, "Other");
+        assert_eq!(config.editors.len(), 2);
+        assert_eq!(config.editors[0].name, "Zed");
+        assert_eq!(config.editors[1].name, "Other");
         assert!(errors.is_empty());
     }
 
     #[test]
     fn skips_blank_and_comment_lines() {
-        let (entries, errors) = parse_config("# note\n\n   \n  # more\nRust|Zed|zed.exe\n");
+        let (config, errors) = parse_config("# note\n\n   \n  # more\nRust|Zed|zed.exe\n");
 
-        assert_eq!(entries, vec![zed()]);
+        assert_eq!(config.editors, vec![zed()]);
         assert!(errors.is_empty());
     }
 
     #[test]
     fn error_reports_its_line_number() {
-        let (entries, errors) = parse_config("# note\n\nbad\n");
+        let (config, errors) = parse_config("# note\n\nbad\n");
 
-        assert!(entries.is_empty());
+        assert!(config.editors.is_empty());
         assert_eq!(
             errors,
             vec![LineError {
@@ -226,9 +339,9 @@ mod tests {
 
     #[test]
     fn good_lines_survive_bad_ones() {
-        let (entries, errors) = parse_config("bad\nRust|Zed|zed.exe\nbad\n");
+        let (config, errors) = parse_config("bad\nRust|Zed|zed.exe\nbad\n");
 
-        assert_eq!(entries, vec![zed()]);
+        assert_eq!(config.editors, vec![zed()]);
         assert_eq!(errors.len(), 2);
         assert_eq!(errors[0].line, 1);
         assert_eq!(errors[1].line, 3);
@@ -236,15 +349,15 @@ mod tests {
 
     #[test]
     fn ignores_byte_order_mark() {
-        let (entries, errors) = parse_config("\u{feff}Rust|Zed|zed.exe");
+        let (config, errors) = parse_config("\u{feff}Rust|Zed|zed.exe");
 
-        assert_eq!(entries, vec![zed()]);
+        assert_eq!(config.editors, vec![zed()]);
         assert!(errors.is_empty());
     }
 
     /// A temporary file location that no other test uses.
     fn temp_file(name: &str) -> PathBuf {
-        let path = env::temp_dir().join(format!("quick-launch-config-{name}.txt"));
+        let path = std::env::temp_dir().join(format!("quick-launch-config-{name}.txt"));
         let _ = fs::remove_file(&path);
         path
     }
@@ -253,9 +366,9 @@ mod tests {
     fn missing_config_file_gives_nothing() {
         let path = temp_file("missing_config_file_gives_nothing");
 
-        let (entries, errors) = load_config(&path).unwrap();
+        let (config, errors) = load_config(&path).unwrap();
 
-        assert!(entries.is_empty());
+        assert_eq!(config, Config::default());
         assert!(errors.is_empty());
     }
 
@@ -264,9 +377,9 @@ mod tests {
         let path = temp_file("load_config_reads_the_file");
         fs::write(&path, "Rust|Zed|zed.exe").unwrap();
 
-        let (entries, errors) = load_config(&path).unwrap();
+        let (config, errors) = load_config(&path).unwrap();
 
-        assert_eq!(entries, vec![zed()]);
+        assert_eq!(config.editors, vec![zed()]);
         assert!(errors.is_empty());
         let _ = fs::remove_file(&path);
     }
@@ -279,5 +392,66 @@ mod tests {
         };
 
         assert_eq!(error.to_string(), "line 3: editor name is empty");
+    }
+
+    #[test]
+    fn reads_folders_and_file_folders() {
+        let (config, errors) = parse_config("folder|D:\\Code\nfiles| D:\\Docs \n");
+
+        assert_eq!(config.folders, vec![PathBuf::from(r"D:\Code")]);
+        assert_eq!(config.file_folders, vec![PathBuf::from(r"D:\Docs")]);
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn reads_a_file_tool() {
+        let (config, _) = parse_config("open|.MD|notepad.exe");
+
+        let expected = FileTool {
+            extension: "md".to_string(),
+            command: "notepad.exe".to_string(),
+        };
+        assert_eq!(config.tools, vec![expected]);
+    }
+
+    #[test]
+    fn reads_the_hotkey() {
+        let (config, _) = parse_config("hotkey|Alt+Shift+Space");
+
+        assert_eq!(config.hotkey, Some(Hotkey::default()));
+    }
+
+    #[test]
+    fn bad_settings_report_what_is_wrong() {
+        let (_, errors) = parse_config("folder|\nopen|md|x.exe\nhotkey|Space\n");
+
+        let errors: Vec<ConfigError> = errors.into_iter().map(|line| line.error).collect();
+        assert_eq!(
+            errors,
+            [
+                ConfigError::EmptyFolder,
+                ConfigError::BadOpenLine,
+                ConfigError::BadHotkey("Space".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn starter_config_is_valid() {
+        let (config, errors) = parse_config(&starter_config(Path::new(r"C:\Users\someone")));
+
+        assert!(errors.is_empty());
+        assert_eq!(config.folders, vec![PathBuf::from(r"C:\Users\someone")]);
+    }
+
+    #[test]
+    fn ensure_config_keeps_an_existing_file() {
+        let path = temp_file("ensure_config_keeps_an_existing_file");
+        fs::write(&path, "# mine").unwrap();
+
+        ensure_config(&path, Path::new(r"C:\Users\someone")).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# mine");
+        let _ = fs::remove_file(&path);
     }
 }

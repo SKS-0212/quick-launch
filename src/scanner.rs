@@ -1,8 +1,66 @@
+use crate::item::{Item, ItemKind};
 use crate::project::{Project, detect_kind};
-use std::fs;
+use std::fs::{self, DirEntry};
 use std::path::Path;
 
-const SKIP: &[&str] = &["target", "node_modules", ".git", "appdata"];
+/// Folders that never hold anything worth finding (compared ignoring case).
+const SKIP: &[&str] = &[
+    "target",
+    "node_modules",
+    ".git",
+    "appdata",
+    "$recycle.bin",
+    "system volume information",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+];
+
+/// How many folder levels the file search goes down.
+const MAX_DEPTH: usize = 6;
+
+/// Dot names are hidden by convention, and listed names are never useful.
+fn is_ignored(entry: &DirEntry) -> bool {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    name.starts_with('.') || SKIP.iter().any(|skip| name.eq_ignore_ascii_case(skip))
+}
+
+/// Collects the files and folders under `dir`, until `found` holds `limit` items.
+pub fn find_files(dir: &Path, found: &mut Vec<Item>, limit: usize) -> std::io::Result<()> {
+    walk(dir, 1, found, limit)
+}
+
+fn walk(dir: &Path, depth: usize, found: &mut Vec<Item>, limit: usize) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        if found.len() >= limit {
+            break;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if is_ignored(&entry) {
+            continue;
+        }
+
+        // A link is neither a file nor a folder here, so loops cannot happen.
+        if file_type.is_file() {
+            found.push(Item::new(entry.path(), ItemKind::File));
+        } else if file_type.is_dir() {
+            let path = entry.path();
+            found.push(Item::new(path.clone(), ItemKind::Folder));
+            if depth < MAX_DEPTH {
+                // One unreadable folder must not end the whole search.
+                let _ = walk(&path, depth + 1, found, limit);
+            }
+        }
+    }
+    Ok(())
+}
 
 pub fn find_projects(dir: &Path, found: &mut Vec<Project>) -> std::io::Result<()> {
     if let Some(kind) = detect_kind(dir) {
@@ -24,9 +82,7 @@ pub fn find_projects(dir: &Path, found: &mut Vec<Project>) -> std::io::Result<()
             continue;
         }
 
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if SKIP.iter().any(|skip| name.eq_ignore_ascii_case(skip)) || name.starts_with('.') {
+        if is_ignored(&entry) {
             continue;
         }
 
@@ -150,6 +206,55 @@ mod tests {
         assert!(matches!(find("r").kind, ProjectKind::Rust));
         assert!(matches!(find("f").kind, ProjectKind::Flutter));
         assert!(matches!(find("n").kind, ProjectKind::Node));
+    }
+
+    #[test]
+    fn file_search_lists_files_and_folders() {
+        let dir = TempDir::new("file_search_lists_files_and_folders");
+        dir.file("docs/notes.md");
+
+        let mut found = Vec::new();
+        find_files(&dir.path, &mut found, 100).unwrap();
+
+        let names: Vec<&str> = found.iter().map(|item| item.name()).collect();
+        assert_eq!(names, ["docs", "notes.md"]);
+    }
+
+    #[test]
+    fn file_search_skips_hidden_and_listed_names() {
+        let dir = TempDir::new("file_search_skips_hidden_and_listed_names");
+        dir.file(".hidden/a.txt");
+        dir.file("node_modules/b.txt");
+        dir.file(".env");
+
+        let mut found = Vec::new();
+        find_files(&dir.path, &mut found, 100).unwrap();
+
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn file_search_stops_at_the_limit() {
+        let dir = TempDir::new("file_search_stops_at_the_limit");
+        dir.file("a.txt");
+        dir.file("b.txt");
+        dir.file("c.txt");
+
+        let mut found = Vec::new();
+        find_files(&dir.path, &mut found, 2).unwrap();
+
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn file_search_has_a_depth_limit() {
+        let dir = TempDir::new("file_search_has_a_depth_limit");
+        dir.file("1/2/3/4/5/6/7/deep.txt");
+
+        let mut found = Vec::new();
+        find_files(&dir.path, &mut found, 100).unwrap();
+
+        assert!(found.iter().all(|item| item.name() != "deep.txt"));
     }
 
     #[test]
