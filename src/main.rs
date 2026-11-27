@@ -1,3 +1,4 @@
+mod cache;
 mod command;
 mod config;
 mod editor;
@@ -17,24 +18,60 @@ use crate::scanner::find_projects;
 use crate::terminal::{choose_editor, read_input};
 use crate::usage::{Usage, default_path};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-fn main() {
+fn scan(root: &Path, cache_file: Option<&Path>) -> std::io::Result<Vec<Project>> {
     let mut found = Vec::new();
+    find_projects(root, &mut found)?;
+    if let Some(path) = cache_file
+        && let Err(e) = cache::save(path, root, &found)
+    {
+        eprintln!("Warning: could not save {}: {e}", path.display());
+    }
+    Ok(found)
+}
+
+fn load_cached(root: &Path, cache_file: Option<&Path>) -> Option<Vec<Project>> {
+    let path = cache_file?;
+    match cache::load(path, root) {
+        Ok(projects) => projects,
+        Err(e) => {
+            eprintln!("Warning: could not read {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+fn main() {
     let Some(argument) = env::args().nth(1) else {
         eprintln!("Usage: quick-launch <folder>");
         std::process::exit(1);
     };
 
-    let root = PathBuf::from(argument);
-    println!("Scanning: {}", root.display());
+    let root = std::path::absolute(&argument).unwrap_or_else(|_| PathBuf::from(&argument));
+    let cache_file = cache::cache_path();
     let start = Instant::now();
-    if let Err(e) = find_projects(&root, &mut found) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
-    println!("Scanning took {:?}", start.elapsed());
+
+    let found = match load_cached(&root, cache_file.as_deref()) {
+        Some(projects) => {
+            println!("Loaded from cache in {:?}", start.elapsed());
+            projects
+        }
+        None => {
+            println!("Scanning: {}", root.display());
+            match scan(&root, cache_file.as_deref()) {
+                Ok(projects) => {
+                    println!("Scanning took {:?}", start.elapsed());
+                    projects
+                }
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
 
     println!("Found {} projects: ", found.len());
 

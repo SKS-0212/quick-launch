@@ -32,7 +32,7 @@ pub fn choose_editor(project: &Project, usage: &Usage, custom: &[EditorEntry]) -
 
     if available.is_empty() {
         println!(
-            "No support editor found for {} projects. ",
+            "No supported editor found for {} projects. ",
             project.kind.label()
         );
         return None;

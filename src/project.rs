@@ -32,7 +32,7 @@ impl ProjectKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Project {
     pub path: PathBuf,
     pub kind: ProjectKind,
