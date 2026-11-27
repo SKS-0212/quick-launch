@@ -1,4 +1,4 @@
-use crate::item::Item;
+use crate::item::{Item, ItemKind};
 
 const CONSECUTIVE_BONUS: u32 = 5;
 const WORD_START_BONUS: u32 = 8;
@@ -36,13 +36,23 @@ fn score(query: &str, text: &str) -> Option<u32> {
     if wanted.is_none() { Some(points) } else { None }
 }
 
+/// Extra points by kind. A project or an editor is usually what the user wants,
+/// even when one of thousands of files matches the letters a little better.
+fn kind_bonus(kind: ItemKind) -> u32 {
+    match kind {
+        ItemKind::Project(_) | ItemKind::App => 15,
+        ItemKind::Folder => 5,
+        ItemKind::File => 0,
+    }
+}
+
 /// Every item whose name matches, best first. Equal scores put projects before
-/// folders and files, and then shorter names first.
+/// editors, folders and files, and then shorter names first.
 pub fn search<'a>(items: &'a [Item], query: &str) -> Vec<(u32, &'a Item)> {
     let mut results: Vec<(u32, &Item)> = Vec::new();
     for item in items {
         if let Some(points) = score(query, item.name()) {
-            results.push((points, item));
+            results.push((points + kind_bonus(item.kind), item));
         }
     }
 
@@ -58,7 +68,6 @@ pub fn search<'a>(items: &'a [Item], query: &str) -> Vec<(u32, &'a Item)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::ItemKind;
     use crate::project::ProjectKind;
     use std::path::PathBuf;
     fn matches(query: &str, text: &str) -> bool {
@@ -70,6 +79,26 @@ mod tests {
             PathBuf::from("projects").join(name),
             ItemKind::Project(ProjectKind::Rust),
         )
+    }
+
+    #[test]
+    fn a_project_beats_a_slightly_better_matching_file() {
+        let file = Item::new(PathBuf::from("doc_assist_release.dart"), ItemKind::File);
+        let items = vec![file, project("DocAssist")];
+
+        let results = search(&items, "docassist");
+
+        assert_eq!(results[0].1.name(), "DocAssist");
+    }
+
+    #[test]
+    fn a_full_file_name_still_finds_the_file_first() {
+        let file = Item::new(PathBuf::from("main.rs"), ItemKind::File);
+        let items = vec![project("my-air-sim"), file];
+
+        let results = search(&items, "main.rs");
+
+        assert_eq!(results[0].1.name(), "main.rs");
     }
 
     #[test]

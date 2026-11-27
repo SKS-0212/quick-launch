@@ -47,6 +47,7 @@ fn install_roots() -> Vec<PathBuf> {
     if let Some(programs) = env::var_os("ProgramFiles") {
         let programs = PathBuf::from(programs);
         roots.push(programs.join("JetBrains"));
+        roots.push(programs.join("Android"));
         roots.push(programs);
     }
     roots

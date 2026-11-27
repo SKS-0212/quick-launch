@@ -25,10 +25,7 @@ fn rustrover() -> Editor {
 }
 
 fn android_studio() -> Editor {
-    Editor::new(
-        "Android Studio",
-        r"C:\Program Files\Android\Android Studio\bin\studio64.exe",
-    )
+    Editor::new("Android Studio", "studio64.exe")
 }
 
 fn intellij() -> Editor {

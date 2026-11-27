@@ -1,6 +1,6 @@
 //! What counts as a coding project.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A folder holding one of these files is a project. Earlier lines win, so a
 /// Flutter app that also has a `package.json` is still Flutter.
@@ -84,13 +84,13 @@ impl Project {
     }
 }
 
-pub fn detect_kind(dir: &Path) -> Option<ProjectKind> {
-    for (file, kind) in MARKERS {
-        if dir.join(file).exists() {
-            return Some(*kind);
-        }
-    }
-    None
+/// The kind of project a folder is, judging by the names of what it holds.
+/// Windows ignores case in file names, so this does too.
+pub fn kind_from_names(names: &[String]) -> Option<ProjectKind> {
+    MARKERS
+        .iter()
+        .find(|(file, _)| names.iter().any(|name| name.eq_ignore_ascii_case(file)))
+        .map(|(_, kind)| *kind)
 }
 
 #[cfg(test)]
@@ -102,6 +102,14 @@ mod test {
         for kind in ProjectKind::ALL {
             assert_eq!(ProjectKind::from_label(kind.label()), Some(kind))
         }
+    }
+
+    #[test]
+    fn earlier_markers_win_whatever_the_case() {
+        let names = ["Package.JSON".to_string(), "PUBSPEC.yaml".to_string()];
+
+        assert_eq!(kind_from_names(&names), Some(ProjectKind::Flutter));
+        assert_eq!(kind_from_names(&["readme.md".to_string()]), None);
     }
 
     #[test]

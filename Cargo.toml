@@ -1,13 +1,18 @@
 [package]
 name = "quick-launch"
 version = "0.1.0"
+# The Microsoft Store package has its own version, in scripts\package-msix.ps1.
 edition = "2024"
 description = "A keyboard launcher that finds your coding projects and opens them in the right editor."
 repository = "https://github.com/SKS-0212/quick-launch"
 
 [dependencies]
 # The window and widgets. Only the parts needed on Windows are enabled.
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = [
+    "accesskit",       # lets screen readers read the window
+    "default_fonts",
+    "glow",
+] }
 
 [target.'cfg(windows)'.dependencies]
 # Raw bindings to the Windows API: hotkey, tray icon, single instance, autostart.
@@ -16,6 +21,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",

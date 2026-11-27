@@ -1,7 +1,8 @@
 //! The settings file, `config.txt`. One setting per line:
 //!
 //! ```text
-//! folder|D:\Code                   where to look for projects
+//! auto|off                         search only the folders listed here
+//! folder|E:\Code                   an extra place to look for projects
 //! files|D:\Documents               also search the files in here
 //! open|.md|notepad.exe             the program for a file type
 //! hotkey|Alt+Shift+Space            the keys that open the window
@@ -39,6 +40,8 @@ pub struct Config {
     pub file_folders: Vec<PathBuf>,
     pub tools: Vec<FileTool>,
     pub hotkey: Option<Hotkey>,
+    /// Set by `auto|off`: search only the folders in this file.
+    pub auto_off: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +53,7 @@ pub enum ConfigError {
     EmptyFolder,
     BadOpenLine,
     BadHotkey(String),
+    BadAuto,
 }
 
 impl fmt::Display for ConfigError {
@@ -62,6 +66,7 @@ impl fmt::Display for ConfigError {
             ConfigError::EmptyFolder => write!(f, "folder path is empty"),
             ConfigError::BadOpenLine => write!(f, "expected open|.extension|command"),
             ConfigError::BadHotkey(text) => write!(f, "unknown hotkey '{text}'"),
+            ConfigError::BadAuto => write!(f, "expected auto|on or auto|off"),
         }
     }
 }
@@ -113,6 +118,7 @@ enum Line {
     Files(PathBuf),
     Tool(FileTool),
     Hotkey(Hotkey),
+    Auto(bool),
 }
 
 fn folder(text: &str) -> Result<PathBuf, ConfigError> {
@@ -143,6 +149,11 @@ fn parse_line(line: &str) -> Result<Line, ConfigError> {
         "folder" => folder(rest).map(Line::Folder),
         "files" => folder(rest).map(Line::Files),
         "open" => file_tool(rest).map(Line::Tool),
+        "auto" => match rest.trim().to_ascii_lowercase().as_str() {
+            "on" => Ok(Line::Auto(true)),
+            "off" => Ok(Line::Auto(false)),
+            _ => Err(ConfigError::BadAuto),
+        },
         "hotkey" => {
             let text = rest.trim();
             text.parse()
@@ -170,6 +181,7 @@ pub fn parse_config(text: &str) -> (Config, Vec<LineError>) {
             Ok(Line::Files(path)) => config.file_folders.push(path),
             Ok(Line::Tool(tool)) => config.tools.push(tool),
             Ok(Line::Hotkey(hotkey)) => config.hotkey = Some(hotkey),
+            Ok(Line::Auto(on)) => config.auto_off = !on,
             Err(error) => errors.push(LineError {
                 line: index + 1,
                 error,
@@ -188,42 +200,41 @@ pub fn load_config(path: &Path) -> std::io::Result<(Config, Vec<LineError>)> {
     }
 }
 
-/// The settings file written on the first run, with the options explained.
-pub fn starter_config(home: &Path) -> String {
-    format!(
-        r"# quick-launch settings. Lines starting with # are ignored.
+/// The settings file written on the first run. Nothing in it needs changing:
+/// every line is an optional extra.
+pub const STARTER_CONFIG: &str = r"# Quick Launch works without any settings: it searches all your drives.
+# Everything below is optional. Lines starting with # are ignored.
 # After saving, choose Rescan from the tray icon menu.
 
-# Where to look for coding projects. Add one line per folder.
-folder|{home}
-# folder|D:\Code
+# Search only the folders listed here, not all drives.
+# auto|off
 
-# Also search the files and folders inside these.
-# files|{home}\Documents
+# An extra place to look for projects, such as a USB or network drive.
+# folder|E:\Code
+
+# Also list every file and folder inside these, not only code.
+# files|D:\Documents
 
 # Open a file type with a particular program.
 # open|.md|notepad.exe
 
-# The keys that open the window. Restart quick-launch after changing them.
+# The keys that open the window. Restart Quick Launch after changing them.
 # hotkey|Alt+Shift+Space
 
 # Add an editor: kind|name|command
 # Kinds: Rust, Flutter, Node, Python, Java, Go
 # Rust|Zed|zed.exe
-",
-        home = home.display()
-    )
-}
+";
 
 /// Writes the starter file if there is no settings file yet.
-pub fn ensure_config(path: &Path, home: &Path) -> std::io::Result<()> {
+pub fn ensure_config(path: &Path) -> std::io::Result<()> {
     if path.exists() {
         return Ok(());
     }
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::write(path, starter_config(home))
+    fs::write(path, STARTER_CONFIG)
 }
 
 #[cfg(test)]
@@ -437,11 +448,18 @@ mod tests {
     }
 
     #[test]
-    fn starter_config_is_valid() {
-        let (config, errors) = parse_config(&starter_config(Path::new(r"C:\Users\someone")));
+    fn starter_config_changes_nothing() {
+        let (config, errors) = parse_config(STARTER_CONFIG);
 
         assert!(errors.is_empty());
-        assert_eq!(config.folders, vec![PathBuf::from(r"C:\Users\someone")]);
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn automatic_search_can_be_turned_off() {
+        assert!(parse_config("auto|off").0.auto_off);
+        assert!(!parse_config("auto|ON").0.auto_off);
+        assert_eq!(parse_config("auto|maybe").1[0].error, ConfigError::BadAuto);
     }
 
     #[test]
@@ -449,7 +467,7 @@ mod tests {
         let path = temp_file("ensure_config_keeps_an_existing_file");
         fs::write(&path, "# mine").unwrap();
 
-        ensure_config(&path, Path::new(r"C:\Users\someone")).unwrap();
+        ensure_config(&path).unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "# mine");
         let _ = fs::remove_file(&path);

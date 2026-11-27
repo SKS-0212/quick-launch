@@ -1,5 +1,6 @@
 //! The ways one item can be opened, and opening it.
 
+use crate::code;
 use crate::config::Config;
 use crate::editor::{Editor, all_editors, installed, vs_code};
 use crate::item::{Item, ItemKind};
@@ -28,6 +29,7 @@ impl Opener {
         match self {
             Opener::Editor(editor) => &editor.name,
             Opener::Default if kind == ItemKind::File => "Default app",
+            Opener::Default if kind == ItemKind::App => "Open",
             Opener::Default => "File Explorer",
             Opener::Reveal => "Show in folder",
         }
@@ -62,30 +64,57 @@ pub fn openers(
             );
             list
         }
-        ItemKind::File => {
-            let extension = item
-                .path
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            // Programs the user chose for this file type come first.
-            let mut list: Vec<Opener> = config
-                .tools
-                .iter()
-                .filter(|tool| tool.extension == extension && exists(&tool.command))
-                .map(|tool| {
-                    let name = Path::new(&tool.command)
-                        .file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| tool.command.clone());
-                    Opener::Editor(Editor::new(&name, &tool.command))
-                })
-                .collect();
-            list.push(Opener::Default);
-            list.push(Opener::Reveal);
-            list
-        }
+        ItemKind::App => vec![Opener::Default],
+        ItemKind::File => file_openers(item, config, usage, exists),
     }
+}
+
+fn file_openers(
+    item: &Item,
+    config: &Config,
+    usage: &Usage,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<Opener> {
+    let extension = code::extension(&item.path);
+    // Programs the user chose for this file type come first.
+    let mut list: Vec<Opener> = config
+        .tools
+        .iter()
+        .filter(|tool| tool.extension == extension && exists(&tool.command))
+        .map(|tool| {
+            let name = Path::new(&tool.command)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| tool.command.clone());
+            Opener::Editor(Editor::new(&name, &tool.command))
+        })
+        .collect();
+
+    if !code::is_code(&item.path) {
+        list.push(Opener::Default);
+        list.push(Opener::Reveal);
+        return list;
+    }
+
+    // Code opens in an editor: the ones for its language, or VS Code.
+    let editors = match code::project_kind(&extension) {
+        Some(kind) => usage.sorted(
+            kind,
+            &installed(&all_editors(kind, &config.editors), &exists),
+        ),
+        None => installed(&[vs_code()], &exists),
+    };
+    list.extend(editors.into_iter().map(Opener::Editor));
+    // Notepad is part of Windows, so there is always a safe way to read code.
+    if list.is_empty() {
+        list.push(Opener::Editor(Editor::new("Notepad", "notepad.exe")));
+    }
+    list.push(Opener::Reveal);
+    // The "default app" for a script is often to run it, which is never offered.
+    if !code::is_runnable(&extension) {
+        list.push(Opener::Default);
+    }
+    list
 }
 
 /// Starts `editor` with `path` as its argument.
@@ -193,15 +222,51 @@ mod tests {
 
     #[test]
     fn chosen_tool_comes_first_for_its_file_type() {
-        let (config, _) = parse_config(r"open|.md|C:\Tools\editor.exe");
-        let file = item("Notes.MD", ItemKind::File);
+        let (config, _) = parse_config(r"open|.pdf|C:\Tools\reader.exe");
+        let file = item("Notes.PDF", ItemKind::File);
 
         let list = openers(&file, &config, &Usage::default(), |_| true);
 
         assert_eq!(
             labels(&list, ItemKind::File),
-            ["editor", "Default app", "Show in folder"]
+            ["reader", "Default app", "Show in folder"]
         );
+    }
+
+    #[test]
+    fn code_opens_in_an_editor_first() {
+        let file = item("main.rs", ItemKind::File);
+
+        let list = openers(&file, &Config::default(), &Usage::default(), |_| true);
+
+        assert_eq!(
+            labels(&list, ItemKind::File),
+            ["VS Code", "RustRover", "Show in folder", "Default app"]
+        );
+    }
+
+    #[test]
+    fn a_script_is_never_run_by_opening_it() {
+        for name in ["setup.ps1", "run.bat", "tool.py"] {
+            let file = item(name, ItemKind::File);
+
+            let list = openers(&file, &Config::default(), &Usage::default(), |_| false);
+
+            assert_eq!(
+                labels(&list, ItemKind::File),
+                ["Notepad", "Show in folder"],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_editor_just_opens() {
+        let app = item("RustRover.lnk", ItemKind::App);
+
+        let list = openers(&app, &Config::default(), &Usage::default(), |_| true);
+
+        assert_eq!(labels(&list, ItemKind::App), ["Open"]);
     }
 
     #[test]

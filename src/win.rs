@@ -10,7 +10,7 @@ use crate::icon;
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
@@ -18,6 +18,8 @@ use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -72,6 +74,24 @@ pub enum SystemEvent {
 /// Windows wants UTF-16 text that ends in a zero.
 fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain(Some(0)).collect()
+}
+
+/// The roots of the built-in drives, such as `C:\`. USB sticks, discs and
+/// network drives are left out, because searching them can be very slow.
+pub fn fixed_drives() -> Vec<PathBuf> {
+    const DRIVE_FIXED: u32 = 3;
+    // SAFETY: takes no pointers and only reads the system's drive list.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| format!("{}:\\", char::from(b'A' + bit)))
+        .filter(|root| {
+            let name = wide(root);
+            // SAFETY: the name is zero terminated and outlives the call.
+            unsafe { GetDriveTypeW(name.as_ptr()) == DRIVE_FIXED }
+        })
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// Opens a file, folder or address the way a double click would.
@@ -163,6 +183,21 @@ pub fn round_corners(title: &str) {
             }
         }
     }
+}
+
+/// The package's family name when running as a Microsoft Store (MSIX) app, and
+/// `None` for the installer and zip versions.
+pub fn package_family() -> Option<String> {
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `length` says how many characters `name` has room for.
+    let status = unsafe { GetCurrentPackageFamilyName(&mut length, name.as_mut_ptr()) };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    // The returned length counts the ending zero.
+    let used = (length as usize).saturating_sub(1);
+    Some(String::from_utf16_lossy(&name[..used]))
 }
 
 /// The command Windows runs at sign in.
@@ -285,11 +320,19 @@ unsafe fn add_tray_icon(window: HWND) {
 /// # Safety
 /// `window` must be a live window owned by this thread.
 unsafe fn show_tray_menu(window: HWND) {
-    let autostart = starts_with_windows();
+    // A Store app may not write the startup entry itself. Windows lists it
+    // under Startup apps, where the user switches it on.
+    let packaged = package_family().is_some();
+    let autostart = !packaged && starts_with_windows();
     let autostart_flags = if autostart {
         MF_STRING | MF_CHECKED
     } else {
         MF_STRING
+    };
+    let autostart_label = if packaged {
+        "Startup settings"
+    } else {
+        "Start with Windows"
     };
 
     // SAFETY: the menu is created, used and destroyed here, and every label is
@@ -303,7 +346,7 @@ unsafe fn show_tray_menu(window: HWND) {
         add(MF_STRING, MENU_SHOW, "Show");
         add(MF_STRING, MENU_RESCAN, "Rescan");
         add(MF_STRING, MENU_SETTINGS, "Settings");
-        add(autostart_flags, MENU_AUTOSTART, "Start with Windows");
+        add(autostart_flags, MENU_AUTOSTART, autostart_label);
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(MF_STRING, MENU_QUIT, "Quit");
 
@@ -329,7 +372,12 @@ unsafe fn show_tray_menu(window: HWND) {
         MENU_RESCAN => emit(SystemEvent::Rescan),
         MENU_SETTINGS => emit(SystemEvent::Settings),
         MENU_AUTOSTART => {
-            if let Err(e) = set_start_with_windows(!autostart) {
+            let result = if packaged {
+                shell_open(Path::new("ms-settings:startupapps"))
+            } else {
+                set_start_with_windows(!autostart)
+            };
+            if let Err(e) = result {
                 error_box(&format!("Could not change the startup setting: {e}"));
             }
         }
@@ -475,6 +523,18 @@ pub fn start_tray(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_drive_is_a_fixed_drive() {
+        let system = std::env::var("SystemDrive").unwrap();
+
+        assert!(fixed_drives().contains(&PathBuf::from(format!("{system}\\"))));
+    }
+
+    #[test]
+    fn tests_do_not_run_as_a_store_package() {
+        assert_eq!(package_family(), None);
+    }
 
     #[test]
     fn wide_text_ends_in_zero() {

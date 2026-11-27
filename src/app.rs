@@ -1,6 +1,7 @@
 //! The window. It draws `State`, turns keys into changes of it, and reacts to
 //! the tray icon, the hotkey and finished scans.
 
+use crate::apps;
 use crate::cache;
 use crate::config::{Config, ensure_config, load_config};
 use crate::hotkey::Hotkey;
@@ -31,8 +32,9 @@ const PADDING: f32 = 8.0;
 /// The height of the window when only the search box shows.
 pub const EMPTY_HEIGHT: f32 = SEARCH_HEIGHT + FOOTER_HEIGHT;
 
-/// Opening the window rescans if the list is older than this.
-const STALE_AFTER: Duration = Duration::from_secs(30);
+/// Opening the window rescans if the list is older than this. Searching whole
+/// drives is real work, so it is not done on every opening.
+const STALE_AFTER: Duration = Duration::from_secs(5 * 60);
 
 const BACKGROUND: Color32 = Color32::from_rgb(32, 32, 32);
 const HIGHLIGHT: Color32 = Color32::from_rgb(58, 58, 58);
@@ -146,9 +148,7 @@ impl App {
     fn load_settings(&mut self) {
         if let Some(folder) = paths::data_dir() {
             let path = folder.join("config.txt");
-            if let Some(home) = paths::home_dir()
-                && let Err(e) = ensure_config(&path, &home)
-            {
+            if let Err(e) = ensure_config(&path) {
                 self.message = Some(format!("Could not create the settings file: {e}"));
             }
             match load_config(&path) {
@@ -161,7 +161,7 @@ impl App {
                 Err(e) => self.message = Some(format!("Could not read the settings: {e}")),
             }
         }
-        self.roots = choose_roots(&self.options, &self.config, paths::home_dir());
+        self.roots = choose_roots(&self.options, &self.config, Machine::this_pc());
     }
 
     fn cache_path() -> Option<PathBuf> {
@@ -343,7 +343,7 @@ impl App {
         } else if !self.state.query.trim().is_empty() {
             "No matches".to_string()
         } else if self.scan.is_some() {
-            "Scanning...".to_string()
+            "Searching your drives...".to_string()
         } else {
             format!(
                 "{} items    {} opens this window",
@@ -408,6 +408,12 @@ impl App {
             DIM,
         );
 
+        // The row is drawn by hand, so a screen reader is told what it says.
+        response.widget_info(|| {
+            let label = [title, tag, subtitle].join(", ");
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
+        });
+
         response.clicked()
     }
 
@@ -449,20 +455,49 @@ impl App {
     }
 }
 
-/// Folders from the command line win; then the settings; then the user's folder.
-fn choose_roots(options: &Options, config: &Config, home: Option<PathBuf>) -> Roots {
-    let mut projects = if options.folders.is_empty() {
-        config.folders.clone()
-    } else {
-        options.folders.clone()
-    };
-    if projects.is_empty() && config.file_folders.is_empty() {
-        projects.extend(home);
+/// What this PC has to offer a search.
+#[derive(Debug, Default, Clone)]
+struct Machine {
+    home: Option<PathBuf>,
+    drives: Vec<PathBuf>,
+    system_drive: Option<PathBuf>,
+    menus: Vec<PathBuf>,
+}
+
+impl Machine {
+    fn this_pc() -> Self {
+        Self {
+            home: paths::home_dir(),
+            drives: win::fixed_drives(),
+            system_drive: std::env::var("SystemDrive")
+                .ok()
+                .map(|drive| PathBuf::from(format!("{drive}\\"))),
+            menus: apps::start_menu_folders(),
+        }
     }
-    Roots {
-        projects,
+}
+
+/// Folders named on the command line are searched alone. Otherwise every drive
+/// is searched, plus the folders in the settings, unless that was turned off.
+fn choose_roots(options: &Options, config: &Config, machine: Machine) -> Roots {
+    if !options.folders.is_empty() {
+        return Roots {
+            projects: options.folders.clone(),
+            ..Roots::default()
+        };
+    }
+    let mut roots = Roots {
+        projects: config.folders.clone(),
         files: config.file_folders.clone(),
+        menus: machine.menus,
+        ..Roots::default()
+    };
+    if !config.auto_off {
+        roots.home = machine.home;
+        roots.drives = machine.drives;
+        roots.system_drive = machine.system_drive;
     }
+    roots
 }
 
 impl eframe::App for App {
@@ -503,7 +538,7 @@ impl eframe::App for App {
         ui.painter()
             .rect_filled(box_rect, CornerRadius::same(8), HIGHLIGHT);
         let text_box = egui::TextEdit::singleline(&mut self.state.query)
-            .hint_text("Search projects and files")
+            .hint_text("Search projects, code and editors")
             .font(FontId::proportional(22.0))
             .frame(egui::Frame::NONE)
             .align(Align2::LEFT_CENTER)
@@ -545,27 +580,50 @@ impl eframe::App for App {
 mod tests {
     use super::*;
 
-    fn home() -> Option<PathBuf> {
-        Some(PathBuf::from("home"))
+    fn machine() -> Machine {
+        Machine {
+            home: Some(PathBuf::from("home")),
+            drives: vec![PathBuf::from("drive")],
+            system_drive: Some(PathBuf::from("drive")),
+            menus: vec![PathBuf::from("menu")],
+        }
     }
 
     #[test]
-    fn with_no_settings_the_user_folder_is_searched() {
-        let roots = choose_roots(&Options::default(), &Config::default(), home());
+    fn with_no_settings_every_drive_is_searched() {
+        let roots = choose_roots(&Options::default(), &Config::default(), machine());
 
-        assert_eq!(roots.projects, [PathBuf::from("home")]);
+        assert_eq!(roots.drives, [PathBuf::from("drive")]);
+        assert_eq!(roots.home, Some(PathBuf::from("home")));
+        assert_eq!(roots.menus, [PathBuf::from("menu")]);
     }
 
     #[test]
-    fn settings_replace_the_user_folder() {
+    fn settings_folders_are_added_to_the_drives() {
         let config = Config {
             folders: vec![PathBuf::from("code")],
             ..Config::default()
         };
 
-        let roots = choose_roots(&Options::default(), &config, home());
+        let roots = choose_roots(&Options::default(), &config, machine());
 
         assert_eq!(roots.projects, [PathBuf::from("code")]);
+        assert_eq!(roots.drives, [PathBuf::from("drive")]);
+    }
+
+    #[test]
+    fn automatic_search_off_leaves_only_the_settings() {
+        let config = Config {
+            folders: vec![PathBuf::from("code")],
+            auto_off: true,
+            ..Config::default()
+        };
+
+        let roots = choose_roots(&Options::default(), &config, machine());
+
+        assert_eq!(roots.projects, [PathBuf::from("code")]);
+        assert!(roots.drives.is_empty());
+        assert_eq!(roots.home, None);
     }
 
     #[test]
@@ -579,21 +637,9 @@ mod tests {
             ..Config::default()
         };
 
-        let roots = choose_roots(&options, &config, home());
+        let roots = choose_roots(&options, &config, machine());
 
         assert_eq!(roots.projects, [PathBuf::from("now")]);
-    }
-
-    #[test]
-    fn file_folders_alone_are_enough() {
-        let config = Config {
-            file_folders: vec![PathBuf::from("docs")],
-            ..Config::default()
-        };
-
-        let roots = choose_roots(&Options::default(), &config, home());
-
-        assert!(roots.projects.is_empty());
-        assert_eq!(roots.files, [PathBuf::from("docs")]);
+        assert!(roots.drives.is_empty());
     }
 }

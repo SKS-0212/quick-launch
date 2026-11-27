@@ -1,13 +1,13 @@
 Quick Launch
 ============
 
-A keyboard launcher that finds your coding projects and opens them in the
-right editor. Windows 10 or 11, 64 bit. Nothing else needs to be installed.
+A keyboard launcher that finds your coding projects, code files and editors.
+Windows 10 or 11, 64 bit. Nothing else needs to be installed, and there is
+nothing to set up.
 
-Start
------
-1. Move quick-launch.exe to a folder where it can stay.
-2. Double click it.
+The easy way: download quick-launch-windows-setup.exe and run it.
+This zip holds the program alone: move quick-launch.exe to a folder where it
+can stay, and double click it.
 
 Windows may say "Windows protected your PC", because the program is not signed.
 Choose "More info", then "Run anyway".
@@ -21,15 +21,21 @@ Enter             open (projects with several editors show a list first)
 Ctrl+Enter        choose what to open with
 Esc               go back, or hide the window
 
-The tray icon (near the clock) has Rescan, Settings, Start with Windows
-and Quit.
+What it finds
+-------------
+All your built-in drives are searched for coding projects and code files, and
+the Start menu for editors and IDEs. USB and network drives are not searched
+unless you add them.
 
-Settings
---------
-Choose Settings in the tray menu. The file explains each option. Tell it which
-folders hold your projects, for example:
+The tray icon (near the clock, sometimes behind the ^ arrow) has Rescan,
+Settings, Start with Windows and Quit.
 
-    folder|D:\Code
+Settings (optional)
+-------------------
+Choose Settings in the tray menu. The file explains each option, for example:
+
+    folder|E:\Code      also search this place
+    auto|off            search only the folders listed in the file
 
 Save the file, then choose Rescan.
 
@@ -40,6 +46,7 @@ Settings, the saved search list and usage counts are kept in
 
 Remove
 ------
-1. If you turned on "Start with Windows", turn it off in the tray menu.
-2. Choose Quit.
-3. Delete quick-launch.exe and the folder %APPDATA%\quick-launch
+Installed with setup: remove it in Windows Settings, Apps.
+From the zip: turn off "Start with Windows", choose Quit, then delete
+quick-launch.exe.
+Delete %APPDATA%\quick-launch to remove your settings as well.
